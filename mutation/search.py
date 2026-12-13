@@ -17,6 +17,8 @@ from profiling.gpu.capabilities import host_profile
 from profiling.gpu.objective import objective_metric
 from .objectives import configure_objectives, validate_sources, measure, rank_candidates, conservative_vector, utility
 from .history import configure_history, Ledger, scope_key, candidate_key
+from .recovery import fingerprint, load_recovery, stable_miss
+from .trials import baseline_anchor, assess_trial, consolidate
 
 def configure_timing_policy(manifest):
     for key, default, low, high in (("max_relative_mad", .05, 0, 1), ("min_win_fraction", .8, .5, 1)):
@@ -27,7 +29,7 @@ def configure_timing_policy(manifest):
 
 def load_manifest(path):
     data = json.loads(Path(path).read_text(encoding="utf-8"))
-    if not isinstance(data, dict) or set(data) - {"files", "rules", "max_candidates", "max_relative_mad", "min_win_fraction", "max_changes", "strategy", "seed", "pool_size", "domains", "exclude_combinations", "baseline_retries", "objectives", "primary_weight", "history", "max_experiments", "max_wall_seconds"}:
+    if not isinstance(data, dict) or set(data) - {"files", "rules", "max_candidates", "max_relative_mad", "min_win_fraction", "max_changes", "strategy", "seed", "pool_size", "domains", "exclude_combinations", "baseline_retries", "objectives", "primary_weight", "history", "max_experiments", "max_wall_seconds", "site_priorities", "progressive_depth", "finalists", "consolidate", "max_baseline_drift_percent"}:
         raise ValueError("Invalid mutation manifest")
     files = data.get("files")
     if not isinstance(files, list) or not files or len(files) > 100 or any(
@@ -103,7 +105,7 @@ def assess(report,manifest):
             row["decision"]="secondary_objective_failed"
     return row
 
-def search(repo, cfg, baseline, manifest, output, run, experiment):
+def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=None):
     configure_timing_policy(manifest)
     depth=configure_composition(manifest)
     configure_search(manifest)
@@ -112,7 +114,7 @@ def search(repo, cfg, baseline, manifest, output, run, experiment):
     validate_sources(manifest,cfg)
     start=time.monotonic()
     experiment_count=0
-    max_experiments=manifest.get("max_experiments",2*manifest["max_candidates"]+manifest["baseline_retries"]+1)
+    max_experiments=manifest.get("max_experiments",2*manifest["max_candidates"]+manifest["baseline_retries"]+1+manifest["finalists"]+2*int(manifest["consolidate"]))
     wall_limit=manifest.get("max_wall_seconds")
     def budget_available(n=1):
         return experiment_count+n<=max_experiments and (wall_limit is None or time.monotonic()-start<wall_limit)
@@ -137,6 +139,9 @@ def search(repo, cfg, baseline, manifest, output, run, experiment):
     records = []
     history_summary={"enabled":history_cfg is not None,"prior_confirmed_candidates":0,"deferred":0,"written":0}
     ledger=None
+    recovery_summary={"enabled":resume_from is not None,"deferred":0,"prior_winners":0}
+    finalists=[]
+    consolidation={"enabled":manifest["consolidate"],"status":"not_attempted"}
     stop_reason="candidate_pool_or_budget_exhausted"
     with tempfile.TemporaryDirectory(prefix="catalyst-mutations-") as tmp:
         root = Path(tmp)
@@ -167,6 +172,9 @@ def search(repo, cfg, baseline, manifest, output, run, experiment):
             raise ValueError("Shader mutations require GPU objective and correctness tests")
         plan={"space":space.describe(),"strategy":scheduler.strategy,"seed":manifest["seed"],"pool_count":scheduler.pool_count,
               "candidate_budget":manifest["max_candidates"],"host":host_profile(),"max_experiments":max_experiments,"max_wall_seconds":wall_limit}
+        from catalyst import VERSION
+        plan["recovery_fingerprint"]=fingerprint(sha,cfg,manifest,plan["host"],VERSION)
+        plan["baseline"]=sha
         (output/"plan.json").write_text(json.dumps(plan,indent=2,allow_nan=False)+"\n",encoding="utf-8")
         baseline_attempts=[]
         for attempt in range(manifest["baseline_retries"]+1):
@@ -192,11 +200,27 @@ def search(repo, cfg, baseline, manifest, output, run, experiment):
             if baseline_secondary["status"]!="passed":
                 (output/"baseline-secondary-failure.json").write_text(json.dumps(baseline_secondary,indent=2)+"\n",encoding="utf-8")
                 raise RuntimeError("Baseline secondary objectives failed; see baseline-secondary-failure.json")
+        anchor=baseline_anchor(baseline_report)
+        if not math.isfinite(anchor) or anchor<=0:
+            raise ValueError("Invalid baseline anchor")
+        (output/"recovery-state.json").write_text(json.dumps({"fingerprint":plan["recovery_fingerprint"],"baseline_anchor":anchor},indent=2),encoding="utf-8")
+        recovered={}
+        if resume_from:
+            recovered=load_recovery(resume_from,plan["recovery_fingerprint"],anchor)
+            recovery_summary["source"]=str(Path(resume_from).resolve())
+            recovery_summary["loaded"]=len(recovered)
+            for v in scheduler.pending:
+                old=recovered.get(candidate_key(v),{})
+                if old.get("decision")=="review_required":
+                    scheduler.seed_history(v,old)
+                    recovery_summary["prior_winners"]+=1
+        def checkpoint():
+            temp=output/"progress.tmp"
+            temp.write_text(json.dumps(records,indent=2,allow_nan=False)+"\n",encoding="utf-8")
+            temp.replace(output/"progress.json")
+        checkpoint()
         if history_cfg:
             # Use an external persistent database, never a disposable clone.
-            from catalyst import VERSION
-            anchor=(baseline_report["gpu_objective"]["metrics"]["baseline"]["total"]["median_ns"] if gpu
-                    else baseline_report["revisions"]["baseline"]["median_seconds"])
             ledger=Ledger(history_cfg,scope_key(sha,cfg,manifest,baseline_report,plan["host"],VERSION),anchor)
             history_summary["scope"]=ledger.scope
             history_summary["run_id"]=ledger.run_id
@@ -209,16 +233,9 @@ def search(repo, cfg, baseline, manifest, output, run, experiment):
                     # Historical evidence provides ranking hints only.
                     scheduler.seed_history(variant,confirmed[0])
                     history_summary["prior_confirmed_candidates"]+=1
-        while True:
-            if not scheduler.pending or len(scheduler.history)>=manifest["max_candidates"]:
-                break
-            if not budget_available(2):
-                stop_reason="experiment_or_wall_budget"
-                break
-            selected=scheduler.next()
-            if selected is None:
-                break
-            variant,selection=selected
+        variants={}
+        def evaluate_variant(variant,selection):
+            nonlocal experiment_count
             name = f"candidate-{len(records)+1:03d}"
             first_edit=variant.edits[0]
             row={"id":name,"path":first_edit.path,"rule":first_edit.rule if len(variant.edits)==1 else "combined",
@@ -226,7 +243,16 @@ def search(repo, cfg, baseline, manifest, output, run, experiment):
                  "selection":selection}
             key=candidate_key(variant)
             row["configuration_key"]=key
+            old=recovered.get(key,{})
+            if stable_miss(old):
+                row.update(decision="recovery_deferred",recovered_decision="stable_non_improvement")
+                recovery_summary["deferred"]+=1
+                records.append(row)
+                checkpoint()
+                return row
             if ledger:
+                if key not in history_cache:
+                    history_cache[key]=ledger.evidence(key)
                 confirmed,misses,defer=history_cache[key]
                 row["history"]={"confirmed_observations":len(confirmed),"stable_non_improvements":len(misses)}
                 if defer:
@@ -234,10 +260,8 @@ def search(repo, cfg, baseline, manifest, output, run, experiment):
                     row["history"]["source_runs"]=[r["run_id"] for r in misses]
                     history_summary["deferred"]+=1
                     records.append(row)
-                    checkpoint=output/"progress.tmp"
-                    checkpoint.write_text(json.dumps(records,indent=2,allow_nan=False)+"\n",encoding="utf-8")
-                    checkpoint.replace(output/"progress.json")
-                    continue
+                    checkpoint()
+                    return row
             git("checkout", "--detach", sha)
             for path,data in variant.materialize(sources).items():
                 (clone/path).write_bytes(data)
@@ -248,10 +272,11 @@ def search(repo, cfg, baseline, manifest, output, run, experiment):
             candidate = git("rev-parse", "HEAD", capture=True)
             git("update-ref", "refs/heads/catalyst-search-"+name, candidate)
             row["commit"] = candidate
+            variants[key]=variant
             try:
                 experiment_count+=1
                 first = experiment(str(clone), cfg, sha, candidate)
-                row["initial"] = assess(first, manifest)
+                row["initial"] = assess_trial(first, manifest, anchor, assess)
                 row["initial_measurements"] = first
                 row["decision"] = row["initial"]["decision"]
                 if row["decision"]=="promising" and not budget_available():
@@ -259,11 +284,11 @@ def search(repo, cfg, baseline, manifest, output, run, experiment):
                 if row["decision"] == "promising":
                     experiment_count+=1
                     confirm = experiment(str(clone), cfg, sha, candidate)
-                    row["confirmation"] = assess(confirm, manifest)
+                    row["confirmation"] = assess_trial(confirm, manifest, anchor, assess)
                     row["confirmation_measurements"] = confirm
                     confirmed=row["confirmation"]["decision"]
                     row["decision"] = ("review_required" if confirmed == "promising"
-                                       else confirmed if confirmed in ("validation_failed","gpu_profile_failed","gpu_regression","gpu_correctness_failed","timing_policy_failed","secondary_objective_failed")
+                                       else confirmed if confirmed in ("validation_failed","gpu_profile_failed","gpu_regression","gpu_correctness_failed","timing_policy_failed","secondary_objective_failed","baseline_drift")
                                        else "not_reproduced")
                     if row["decision"] == "review_required":
                         patch = output/(name+".patch")
@@ -277,20 +302,70 @@ def search(repo, cfg, baseline, manifest, output, run, experiment):
             scheduler.observe(variant,row)
             records.append(row)
             # Checkpoint each completed candidate, including failures.
-            checkpoint=output/"progress.tmp"
-            checkpoint.write_text(json.dumps(records, indent=2, allow_nan=False)+"\n", encoding="utf-8")
-            checkpoint.replace(output/"progress.json")
+            checkpoint()
             if ledger:
                 if ledger.write(key,row):
                     history_summary["written"]+=1
+            return row
+        while scheduler.pending and len(scheduler.history)<manifest["max_candidates"]:
+            if not budget_available(2):
+                stop_reason="experiment_or_wall_budget"
+                break
+            selected=scheduler.next()
+            if selected is None:
+                break
+            evaluate_variant(*selected)
+        # Consolidation uses the top two currently approved candidates only.
+        # It is one explicit extra trial, never a concatenation of exported patches.
+        if manifest["consolidate"]:
+            ranked=rank_candidates(records,manifest)
+            winners=[next(r for r in records if r["id"]==item["id"]) for item in ranked[:2]]
+            union=consolidate([variants[r["configuration_key"]] for r in winners],space) if len(winners)==2 else None
+            if union is None:
+                consolidation["status"]="no_compatible_union"
+            elif candidate_key(union) in {r["configuration_key"] for r in records}:
+                consolidation["status"]="already_evaluated"
+            elif not budget_available(2):
+                consolidation["status"]="budget_exhausted"
+            else:
+                row=evaluate_variant(union,{"selection":"consolidation","parents":[r["id"] for r in winners]})
+                consolidation.update(status=row["decision"],candidate=row["id"])
+        # Finalist rechecks run against the pinned baseline, with the same policy.
+        # They add a third independent measurement and revoke failed finalists.
+        if manifest["finalists"]:
+            ranked=rank_candidates(records,manifest)
+            for item in ranked[:manifest["finalists"]]:
+                row=next(r for r in records if r["id"]==item["id"])
+                if not budget_available():
+                    finalists.append({"id":row["id"],"decision":"budget_exhausted"})
+                    continue
+                experiment_count+=1
+                try:
+                    report=experiment(str(clone),cfg,sha,row["commit"])
+                    trial=assess_trial(report,manifest,anchor,assess)
+                    row["finalist_measurements"]=report
+                    row["finalist"]=trial
+                except (OSError,ValueError,RuntimeError,subprocess.TimeoutExpired) as exc:
+                    trial={"decision":"experiment_failed","error":str(exc)[-8192:]}
+                    row["finalist"]=trial
+                finalists.append({"id":row["id"],"decision":trial["decision"]})
+                if trial["decision"]!="promising":
+                    row["decision"]="finalist_rejected"
+                    # The prior patch was generated by this run. Move it out of
+                    # the review directory; preserve the artifact for auditing.
+                    rejected=output/"rejected"
+                    rejected.mkdir(exist_ok=True)
+                    (output/row["patch"]).replace(rejected/row["patch"])
+                    row["patch"]="rejected/"+row["patch"]
+                checkpoint()
     ranked=rank_candidates(records,manifest)
-    return {"schema_version": 4, "mode": "mutation_search", "baseline": sha,
+    return {"schema_version": 5, "mode": "mutation_search", "baseline": sha,
             "baseline_measurements": baseline_report, "baseline_attempts":len(baseline_attempts), "manifest": manifest,
             "candidates": records, "generated": len(records),
             "search_plan":plan,
             "budget":{"experiments_used":experiment_count,"max_experiments":max_experiments,"elapsed_seconds":time.monotonic()-start,"stop_reason":stop_reason},
-            "history":history_summary,"pareto_frontier":[r["id"] for r in ranked if r["pareto_optimal"]],
-            "fresh_evaluations":sum(r["decision"]!="historical_deferred" for r in records),
+            "history":history_summary,"recovery":recovery_summary,"finalists":finalists,"consolidation":consolidation,"pareto_frontier":[r["id"] for r in ranked if r["pareto_optimal"]],
+            "fresh_evaluations":sum(r["decision"] not in ("historical_deferred","recovery_deferred") for r in records),
             "interaction_analysis":analyze_interactions(records),
             "composition": {"max_changes":depth,"strategy":"singles_then_increasing_depth" if scheduler.strategy=="exhaustive" else scheduler.strategy,
                             "combined_candidates":sum(r["change_count"]>1 for r in records)},
