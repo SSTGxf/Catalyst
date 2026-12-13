@@ -26,6 +26,7 @@ jobs:
       - run: python catalyst.py --repo . --config examples/profile.json --report ci-profile.json --text
       - run: python catalyst.py --repo . --config examples/mutation-benchmark.json --mutations examples/mutations.json --patch-dir ci-mutations --report ci-mutations.json
       - run: python catalyst.py --repo . --config examples/composition-benchmark.json --mutations examples/composition.json --patch-dir ci-composition --report ci-composition.json
+      - run: python catalyst.py --repo . --config examples/composition-benchmark.json --mutations examples/adaptive.json --patch-dir ci-adaptive --report ci-adaptive.json
       - run: python catalyst.py --repo . --config examples/validation.json --baseline HEAD --candidate HEAD --report ci-validation.json --text
       - name: Native sanitizer positive controls (Linux)
         if: runner.os == 'Linux'
