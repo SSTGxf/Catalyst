@@ -51,7 +51,7 @@ def assess(report, manifest):
                 decision="unstable"
             elif g["win_fraction"]<manifest["min_win_fraction"]:
                 decision="not_improved"
-        return {"decision":decision,"metric":"gpu_interval_sum",
+        return {"decision":decision,"metric":"biocompute_kernel_interval_sum" if g.get("source")=="biocompute" else "gpu_interval_sum",
                 "time_reduction_percent":g.get("time_reduction_percent"),
                 "win_fraction":g.get("win_fraction"),"speedup_ratio":g.get("speedup_ratio")}
     b = report["revisions"]["baseline"]
@@ -146,7 +146,7 @@ def search(repo, cfg, baseline, manifest, output, run, experiment):
                     row["confirmation_measurements"] = confirm
                     confirmed=row["confirmation"]["decision"]
                     row["decision"] = ("review_required" if confirmed == "promising"
-                                       else confirmed if confirmed in ("validation_failed","gpu_profile_failed","gpu_regression","timing_policy_failed")
+                                       else confirmed if confirmed in ("validation_failed","gpu_profile_failed","gpu_regression","gpu_correctness_failed","timing_policy_failed")
                                        else "not_reproduced")
                     if row["decision"] == "review_required":
                         patch = output/(name+".patch")
@@ -163,7 +163,7 @@ def search(repo, cfg, baseline, manifest, output, run, experiment):
             "baseline_measurements": baseline_report, "manifest": manifest,
             "candidates": records, "generated": len(records),
             "review_required": sum(r["decision"] == "review_required" for r in records),
-            "objective": "gpu_interval_sum" if gpu else "process_wall_clock_seconds",
+            "objective": ("biocompute_kernel_interval_sum" if "biocompute" in gpu else "gpu_interval_sum") if gpu else "process_wall_clock_seconds",
             "limitations": ["Only marked source sites are transformed.",
                             "Configured tests do not establish program equivalence.",
                             "Wall-clock heuristics and repeat trials are not statistical proof.",
