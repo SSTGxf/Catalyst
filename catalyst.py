@@ -39,7 +39,7 @@ from profiling.gpu.config import configure_gpu
 from profiling.gpu.runner import collect_gpu
 from profiling.gpu.objective import collect_objective, apply_wall_guard, objective_metric
 
-VERSION = "0.6.5"
+VERSION = "0.6.7"
 
 def command(value):
     if not isinstance(value, list) or not value or any(
