@@ -68,7 +68,9 @@
         "expected_device": "AMD Radeon RX 5700 XT",
         "expected_steps": 12,
         "expected_tokens": 192,
-        "options": {}
+        "options": {},
+        "expected_vendor_id": 4098,
+        "expected_device_id": 29471
       },
       "objective": {
         "captures": 5,
