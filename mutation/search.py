@@ -11,6 +11,8 @@ import tempfile
 from .rules import RULES
 from .composition import configure_composition, MAX_SOURCE_BYTES
 from .space import configure_search, ParameterSpace, Scheduler
+from .interactions import analyze_interactions
+from profiling.gpu.capabilities import host_profile
 
 def load_manifest(path):
     data = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -127,7 +129,7 @@ def search(repo, cfg, baseline, manifest, output, run, experiment):
         if not gpu and any(e.rule.startswith("glsl_define_") for group in space.groups for e in group):
             raise ValueError("Shader mutations require GPU objective and correctness tests")
         plan={"space":space.describe(),"strategy":scheduler.strategy,"seed":manifest["seed"],"pool_count":scheduler.pool_count,
-              "candidate_budget":manifest["max_candidates"]}
+              "candidate_budget":manifest["max_candidates"],"host":host_profile()}
         (output/"plan.json").write_text(json.dumps(plan,indent=2,allow_nan=False)+"\n",encoding="utf-8")
         baseline_report = experiment(str(clone), cfg, sha, None)
         if (baseline_report.get("validation", {}).get("status") == "failed"
@@ -193,6 +195,7 @@ def search(repo, cfg, baseline, manifest, output, run, experiment):
             "baseline_measurements": baseline_report, "manifest": manifest,
             "candidates": records, "generated": len(records),
             "search_plan":plan,
+            "interaction_analysis":analyze_interactions(records),
             "composition": {"max_changes":depth,"strategy":"singles_then_increasing_depth" if scheduler.strategy=="exhaustive" else scheduler.strategy,
                             "combined_candidates":sum(r["change_count"]>1 for r in records)},
             "ranked_review_candidates":ranked,
