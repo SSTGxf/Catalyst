@@ -1,5 +1,5 @@
 """Conservative descriptive findings; no automatic edits or causal claims."""
-def analyze(summary, telemetry=None, python=None):
+def analyze(summary, telemetry=None, python=None, windows=None):
     findings = []
     median = summary["median_seconds"]
     dispersion = summary["mad_seconds"]/median if median else None
@@ -30,5 +30,18 @@ def analyze(summary, telemetry=None, python=None):
             findings.append({"category": "function_hotspot", "priority": "high",
                              "evidence": {k: row[k] for k in ("file", "line", "function", "self_seconds", "self_share", "calls")},
                              "recommendation": "Inspect algorithmic complexity, repeated work and allocation patterns; validate any proposed change against baseline."})
+    if windows:
+        attribution = windows.get("attribution", {})
+        if attribution.get("status") == "ok":
+            for row in attribution["functions"][:10]:
+                if row["share"] < .1:
+                    break
+                findings.append({"category": "native_sample_hotspot", "priority": "medium",
+                                 "evidence": row,
+                                 "recommendation": "Verify the matching PDB and leaf-only export, then inspect this sampled hotspot."})
+        elif windows.get("status") == "trace_captured":
+            findings.append({"category": "native_trace_available", "priority": "info",
+                             "evidence": {"trace": windows["trace"]},
+                             "recommendation": "Inspect CPU Usage (Sampled) in WPA or configure a leaf-only CSV export."})
     return {"relative_mad": dispersion, "findings": findings,
             "limitations": ["Heuristic descriptive observations; no proof of causality or guaranteed speedup."]}
