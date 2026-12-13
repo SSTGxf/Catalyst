@@ -34,6 +34,8 @@ def load_manifest(path):
     return data
 
 def assess(report, manifest):
+    if report.get("validation", {}).get("status") == "failed":
+        return {"decision": "validation_failed", "validation": report["validation"]}
     b = report["revisions"]["baseline"]
     c = report["revisions"]["candidate"]
     bs, cs = b["samples_seconds"], c["samples_seconds"]
@@ -91,6 +93,9 @@ def search(repo, cfg, baseline, manifest, output, run, experiment):
             if len(variants) >= manifest["max_candidates"]:
                 break
         baseline_report = experiment(str(clone), cfg, sha, None)
+        if baseline_report.get("validation", {}).get("status") == "failed":
+            (output/"baseline-failure.json").write_text(json.dumps(baseline_report, indent=2, allow_nan=False)+"\n", encoding="utf-8")
+            raise RuntimeError("Baseline validation failed; see baseline-failure.json")
         for i, variant in enumerate(variants, 1):
             name = f"candidate-{i:03d}"
             row = {"id": name, "path": variant.path, "rule": variant.rule, "line": variant.line}
@@ -113,7 +118,7 @@ def search(repo, cfg, baseline, manifest, output, run, experiment):
                     row["confirmation"] = assess(confirm, manifest)
                     row["confirmation_measurements"] = confirm
                     row["decision"] = ("review_required" if row["confirmation"]["decision"] == "promising"
-                                       else "not_reproduced")
+                                       else "validation_failed" if row["confirmation"]["decision"] == "validation_failed" else "not_reproduced")
                     if row["decision"] == "review_required":
                         patch = output/(name+".patch")
                         git("diff", "--binary", "--no-ext-diff", "--no-textconv",
