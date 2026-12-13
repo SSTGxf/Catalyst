@@ -22,7 +22,7 @@ def render(report):
     if objective:
         lines.append(f"GPU objective ({objective['source']}): {objective['decision']}")
         if "time_reduction_percent" in objective:
-            lines.append(f"  GPU interval reduction: {objective['time_reduction_percent']:.2f}%")
+            lines.append(f"  Selected objective time reduction: {objective['time_reduction_percent']:.2f}%")
             lines.append(f"  Capture win fraction: {objective['win_fraction']:.1%}")
         for reason in objective.get("reasons", []):
             lines.append("  "+reason)
@@ -53,7 +53,7 @@ def render(report):
         gpu = p.get("gpu")
         if gpu:
             lines.append(f"  GPU evidence: {gpu['status']} (separate profile pass)")
-            for section in ("inventory","telemetry","dispatch","biocompute"):
+            for section in ("inventory","telemetry","dispatch","biocompute","frames"):
                 item=gpu.get(section)
                 if item:
                     lines.append(f"    {section}: {item['status']}")
@@ -68,6 +68,10 @@ def render(report):
                 lines.append(f"    Vulkan: {d['device']['name']}, {d['dispatch_count']} intervals")
                 for item in d["ranked_dispatches"][:5]:
                     lines.append(f"      {item['name']} {item['groups']}: median {item['median_ns']/1000:.3f} us ({item['count']} intervals)")
+            frame=gpu.get("frames",{})
+            if frame.get("status")=="ok":
+                lines.append(f"    PresentMon: {frame['frame_count']} measured presents; average {frame['average_present_fps']:.2f} FPS; 1% low {frame['one_percent_low_present_fps']:.2f} FPS")
+                lines.append(f"    P95 {frame['metrics']['p95_frame_ms']:.3f} ms; P99 {frame['metrics']['p99_frame_ms']:.3f} ms")
             bio=gpu.get("biocompute",{})
             if bio.get("status")=="ok":
                 lines.append(f"    BioCompute: {bio['training_tokens']} tokens, aggregate kernel intervals {bio['interval_sum_ns']/1e6:.3f} ms")
