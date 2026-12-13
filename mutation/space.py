@@ -5,6 +5,7 @@ from itertools import combinations, product
 from .composition import Candidate, compatible, MAX_EDITS
 from .rules import generate_edits
 from .interactions import pair_credit
+from .objectives import conservative_vector, utility
 
 STRATEGIES=("exhaustive","random","adaptive")
 MAX_POOL=4096
@@ -156,6 +157,9 @@ class Scheduler:
         self.rejected=set()
         self.completed=[]
         self.pair_rewards={}
+        self.prior_rewards={}
+        self.prior_candidates={}
+        self.confirmed_candidates={}
 
     def next(self):
         if not self.pending or len(self.history)>=self.cfg["max_candidates"]:
@@ -166,19 +170,22 @@ class Scheduler:
             # Begin with a singleton where available. Every third trial is a
             # forced exploration; never let an unmeasured combination inherit a pass.
             singles=[i for i,c in enumerate(self.pending) if len(c.edits)==1]
-            if not self.history and singles:
+            if not self.history and singles and not self.prior_rewards:
                 index=singles[0]
                 reason="initial_single"
-            elif len(self.history)%3==2 or not self.rewards:
+            elif len(self.history)%3==2 or not (self.rewards or self.prior_rewards):
                 index=self.rng.randrange(len(self.pending))
                 reason="exploration"
             else:
                 def priority(c):
                     keys=[edit_key(e) for e in c.edits]
-                    known=[self.rewards[k] for k in keys if k in self.rewards]
+                    known=[self.rewards.get(k,self.prior_rewards.get(k,0)) for k in keys]
                     novelty=sum(k not in self.observations for k in keys)/len(keys)
                     pair_score=sum(self.pair_rewards.get(tuple(sorted(pair)),0) for pair in combinations(keys,2))
-                    return sum(known)/len(keys)+.05*novelty-.1*sum(k in self.rejected for k in keys)/len(keys)+pair_score/max(1,len(keys)-1)
+                    historical=self.prior_candidates.get(tuple(sorted(keys)),0)
+                    # Credit a confirmed subset of a deeper candidate, without treating it as measured.
+                    subset=max((v for k,v in self.confirmed_candidates.items() if len(k)<len(keys) and set(k)<=set(keys)),default=0)
+                    return sum(known)/len(keys)+.05*novelty-.1*sum(k in self.rejected for k in keys)/len(keys)+pair_score/max(1,len(keys)-1)+.15*historical+.15*subset
                 index=max(range(len(self.pending)),key=lambda i:priority(self.pending[i]))
                 score=priority(self.pending[index])
                 reason="evidence_priority"
@@ -189,6 +196,27 @@ class Scheduler:
         self.history.append(event)
         return candidate,event
 
+    def reward(self,row):
+        vector=conservative_vector(row,self.cfg)
+        if not 0<vector["primary"]<100 or not all(math.isfinite(v) for v in vector.values()):
+            return 0
+        if self.cfg.get("objectives"):
+            return max(0,min(2,utility(vector,self.cfg)/100))
+        return -math.log1p(-vector["primary"]/100)
+
+    def seed_history(self,candidate,row):
+        if row.get("decision")!="review_required":
+            return
+        try:
+            reward=self.reward(row)*.5
+        except (KeyError,TypeError,ValueError,OverflowError):
+            return
+        keys=tuple(sorted(edit_key(e) for e in candidate.edits))
+        if reward>0:
+            self.prior_candidates[keys]=reward
+            for key in keys:
+                self.prior_rewards[key]=max(reward/len(keys),self.prior_rewards.get(key,0))
+
     def observe(self,candidate,row):
         keys=[edit_key(e) for e in candidate.edits]
         if "changes" in row and "id" in row:
@@ -197,12 +225,11 @@ class Scheduler:
         for key in keys:
             self.observations[key]=self.observations.get(key,0)+1
         if row["decision"]=="review_required":
-            reduction=min(row["initial"]["time_reduction_percent"],row["confirmation"]["time_reduction_percent"])
-            # Divide credit among components; combination evidence is not an
-            # independent estimate of a component's causal contribution.
-            if 0<reduction<100 and math.isfinite(reduction):
-                reward=-math.log1p(-reduction/100)/len(keys)
+            reward=self.reward(row)
+            # Only current independently confirmed observations receive full credit.
+            self.confirmed_candidates[tuple(sorted(keys))]=reward
+            if reward>0:
                 for key in keys:
-                    self.rewards[key]=max(reward,self.rewards.get(key,0))
-        elif len(keys)==1 and row["decision"] in ("validation_failed","gpu_correctness_failed","gpu_regression"):
+                    self.rewards[key]=max(reward/len(keys),self.rewards.get(key,0))
+        elif len(keys)==1 and row["decision"] in ("validation_failed","gpu_correctness_failed","gpu_regression","secondary_objective_failed"):
             self.rejected.add(keys[0])
