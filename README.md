@@ -2,7 +2,7 @@
 
 An experimental, evidence-driven software optimization engine.
 
-Catalyst v0.5.4 builds on isolated Git revision benchmarking with optional process telemetry, Python function profiling, call graphs and evidence-based optimization suggestions. Opt-in mutation search now generates constrained source variants in disposable clones and exports reviewable patches. Optional differential output, numerical, image, memory, repeated-workload and secondary regression gates reject incorrect candidates before timing. It does not claim to prove program equivalence.
+Catalyst v0.5.9 builds on isolated Git revision benchmarking with optional process telemetry, Python function profiling, call graphs and evidence-based optimization suggestions. Opt-in mutation search now generates constrained source variants in disposable clones and exports reviewable patches. GPU objectives now drive bounded GLSL variants with repeated, matched captures and independent confirmation. Optional differential output, numerical, image, memory, repeated-workload and secondary regression gates reject incorrect candidates before timing. It does not claim to prove program equivalence.
 
 ## Quick start
 
@@ -115,6 +115,16 @@ python native/vulkan/check_probe.py gpu-build/Release/catalyst_vk_probe.exe gpu-
 
 Select the actual adapter index. Opt-in GPU profiling supports OS inventory, explicit-adapter Windows CIM or Linux AMDGPU counters, and validated Vulkan dispatch timestamp traces from instrumented applications. The native fixture checks its compute output every iteration. GPU timing remains separate from the primary wall-clock benchmark; no production target instrumentation or physical GPU performance improvement is claimed. See [GPU profiling setup and schema](docs/v0.5.md).
 
+## GPU optimization experiments (v0.5.9)
+
+From the Catalyst root in a developer PowerShell after building the Vulkan probe:
+
+```powershell
+python native/vulkan/run_search.py --probe gpu-build/Release/catalyst_vk_probe.exe --adapter 0 --output physical-gpu-search
+```
+
+Select the actual adapter index; Linux single-config builds use gpu-build/catalyst_vk_probe. This evaluates six explicitly marked workgroup and items-per-thread variants with unchanged logical work, separate correctness tests, five matched captures per revision and independent confirmation. No patch is exported unless the configured GPU objective and all gates pass. The BioCompute native aggregate profiling template is examples/biocompute-gpu-windows.json; it uses the existing Apex V2 profiler and loss comparison without changing the target repo. See [v0.5.9 architecture and run instructions](docs/v0.5.9.md). Software Vulkan variant execution has passed; physical speedup testing remains outstanding.
+
 ## Roadmap
 
 - v0.1 — isolated builds, tests, repeated wall-clock benchmarks and JSON reports
@@ -126,8 +136,8 @@ Select the actual adapter index. Opt-in GPU profiling supports OS inventory, exp
 - v0.4.6–0.4.9 — secondary regression workloads, unified acceptance policy, integration tests and BioCompute pilot template (CI passed; operator-reported physical baseline passed)
 - v0.4.10 — pilot stabilization
 - v0.4.11 — Git invocation-path portability fix (Windows/Linux CI and Muse retest passed)
-- v0.5.0–0.5.4 — GPU inventory, adapter telemetry, Vulkan timestamp producer and dispatch evidence (verification pending)
-- v0.5.5–0.5.9 — GPU bottleneck analysis, shader variants, GPU acceptance, BioCompute integration and physical validation
+- v0.5.0–0.5.4 — GPU inventory, adapter telemetry, Vulkan timestamp producer and dispatch evidence (CI passed; operator-reported RX 5700 XT probe passed)
+- v0.5.5–0.5.9 — warmup-aware GPU analysis, marked shader variants, matched repeated GPU objectives, BioCompute native aggregate bridge, physical experiment runner (physical optimization validation pending)
 - v0.6+ — experimental search, hardware-specific tuning and persistent experiment ledger
 
 No license has been selected yet.
