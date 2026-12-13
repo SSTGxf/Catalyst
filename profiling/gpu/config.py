@@ -9,12 +9,14 @@ def configure_gpu(cfg, command):
     for key,default in (("inventory",True),("required",True)):
         if type(cfg.setdefault(key,default)) is not bool:
             raise ValueError("GPU "+key+" must be boolean")
+    if not cfg["inventory"] and not any(k in cfg for k in ("telemetry","dispatch")):
+        raise ValueError("GPU profiling requires at least one collector")
     if "telemetry" in cfg:
         t=cfg["telemetry"]
         if not isinstance(t,dict) or set(t)-{"backend","adapter","command","interval_seconds","min_samples"}:
             raise ValueError("Invalid GPU telemetry configuration")
-        if t.get("backend") not in ("linux_amdgpu","windows_pdh"):
-            raise ValueError("Select linux_amdgpu or windows_pdh")
+        if t.get("backend") not in ("linux_amdgpu","windows_cim"):
+            raise ValueError("Select linux_amdgpu or windows_cim")
         adapter=t.get("adapter")
         if not isinstance(adapter,str) or not adapter or len(adapter)>128:
             raise ValueError("GPU telemetry requires explicit adapter identity")
