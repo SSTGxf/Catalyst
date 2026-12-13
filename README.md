@@ -2,7 +2,7 @@
 
 An experimental, evidence-driven software optimization engine.
 
-Catalyst v0.1 establishes the measurement layer: build isolated Git revisions, run correctness checks, benchmark them and produce reproducible comparison reports. It does not yet modify source code or claim to prove program equivalence.
+Catalyst v0.2.4 builds on isolated Git revision benchmarking with optional process telemetry, Python function profiling, call graphs and evidence-based optimization suggestions. It does not yet modify source code or claim to prove program equivalence.
 
 ## Quick start
 
@@ -44,10 +44,28 @@ A performance signal is descriptive, not statistical proof. Keep conditions stab
 
 **Security:** only run trusted repositories and configurations. Commands execute with your account's privileges; Git worktrees provide filesystem separation, not a security sandbox. No automatic network access restrictions or subprocess-tree containment are promised.
 
+## Profiling (v0.2.4)
+
+```powershell
+python -m pip install -r requirements-profile.txt
+python catalyst.py --repo . --config examples/profile.json --report profile-results.json --text
+```
+
+Add this optional object to an existing experiment configuration:
+
+```json
+{"profiling":{"telemetry":true,"python":true,"interval_seconds":0.05}}
+```
+
+For native C/C++ applications use telemetry only. Python function timing and process sampling are collected in separate runs after baseline timing. Reports include function-level self/cumulative time, caller/callee relationships, sampled RSS, observed CPU activity, thread distribution, measurement variation and evidence-linked suggestions. These observations are not proof of bottleneck causality. See [v0.2 scope and limitations](docs/v0.2.md).
+
+**Verification:** Windows CI checkout is blocked by the repository's trailing dot; rename it to Catalyst. Linux CI is configured to continue independently. No verified stable release is claimed yet.
+
 ## Roadmap
 
 - v0.1 — isolated builds, tests, repeated wall-clock benchmarks and JSON reports
-- v0.2 — profiler adapters and bottleneck attribution
+- v0.2.0–0.2.4 — profiling adapters, telemetry, Python hotspots, thread activity and advisory reports (implemented; verification pending)
+- v0.2.5–0.2.6 — native Windows profiling and release validation
 - v0.3 — constrained source transformation candidates
 - v0.4 — stronger correctness and regression gates
 - v0.5 — GPU profiling and application metric adapters
