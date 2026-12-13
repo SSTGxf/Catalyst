@@ -26,6 +26,7 @@ def parse_trace(obj,expected_device,min_dispatches=1,warmups_per_group=0):
     period=device.get("timestamp_period_ns")
     if type(period) not in (int,float) or not math.isfinite(period) or not 0<period<=1e6:
         raise ValueError("Invalid timestamp period")
+    device={k:device[k] for k in ("name","vendor_id","device_id","driver_version","api_version","queue_family","timestamp_valid_bits","timestamp_period_ns")}
     events=obj.get("dispatches")
     if not isinstance(events,list) or not min_dispatches<=len(events)<=100000:
         raise ValueError("Invalid dispatch event count")
@@ -111,4 +112,6 @@ def collect_dispatch(cfg,cwd,timeout):
                     raise ValueError("Duplicate GPU trace key")
                 result[k]=v
             return result
-        return parse_trace(json.loads(raw,object_pairs_hook=unique),cfg["expected_device"],cfg["min_dispatches"],cfg.get("warmups_per_group",0))
+        def reject(value):
+            raise ValueError("Nonfinite trace constant: "+value)
+        return parse_trace(json.loads(raw,object_pairs_hook=unique,parse_constant=reject),cfg["expected_device"],cfg["min_dispatches"],cfg.get("warmups_per_group",0))
