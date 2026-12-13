@@ -38,6 +38,22 @@ def assess(report, manifest):
         return {"decision": "validation_failed", "validation": report["validation"]}
     if report.get("acceptance", {}).get("timing", {}).get("status") == "failed":
         return {"decision": "timing_policy_failed", "timing": report["acceptance"]["timing"]}
+    if report.get("gpu_profile_status") == "failed":
+        return {"decision":"gpu_profile_failed","gpu_objective":report.get("gpu_objective")}
+    if "gpu_objective" in report:
+        g=report["gpu_objective"]
+        decision=g["decision"]
+        if not report["configured_tests_passed"]:
+            decision="unvalidated"
+        elif decision=="promising":
+            noise=max(m["total"]["relative_mad"] for m in g["metrics"].values())
+            if noise>manifest["max_relative_mad"]:
+                decision="unstable"
+            elif g["win_fraction"]<manifest["min_win_fraction"]:
+                decision="not_improved"
+        return {"decision":decision,"metric":"gpu_interval_sum",
+                "time_reduction_percent":g.get("time_reduction_percent"),
+                "win_fraction":g.get("win_fraction"),"speedup_ratio":g.get("speedup_ratio")}
     b = report["revisions"]["baseline"]
     c = report["revisions"]["candidate"]
     bs, cs = b["samples_seconds"], c["samples_seconds"]
@@ -57,8 +73,9 @@ def assess(report, manifest):
             "time_reduction_percent": report["comparison"]["time_reduction_percent"]}
 
 def search(repo, cfg, baseline, manifest, output, run, experiment):
-    if cfg.get("profiling", {}).get("gpu"):
-        raise ValueError("GPU profiling is supported in direct experiments only")
+    gpu=cfg.get("profiling", {}).get("gpu")
+    if gpu and not gpu.get("objective"):
+        raise ValueError("GPU mutation search requires an explicit GPU objective")
     if "candidate" in cfg.get("provenance", {}):
         raise ValueError("Generated candidates cannot declare an upstream identity")
     if not cfg["test"]:
@@ -67,7 +84,7 @@ def search(repo, cfg, baseline, manifest, output, run, experiment):
         raise ValueError("Mutation search requires at least five timing samples")
     # Profiling passes are independent of the mutation timing experiment.
     cfg = copy.deepcopy(cfg)
-    cfg["profiling"] = {}
+    cfg["profiling"] = {"gpu":copy.deepcopy(gpu)} if gpu else {}
     output = Path(output).resolve()
     output.mkdir(parents=True, exist_ok=False)
     timeout = cfg["timeout_seconds"]
@@ -93,15 +110,19 @@ def search(repo, cfg, baseline, manifest, output, run, experiment):
             if source.stat().st_size > 2_000_000:
                 raise ValueError("Source exceeds 2 MB mutation limit: "+path)
             for variant in generate(path, source.read_bytes(), manifest["rules"]):
+                if variant.rule.startswith("glsl_define_") and not gpu:
+                    raise ValueError("Shader mutations require GPU objective and correctness tests")
                 variants.append(variant)
                 if len(variants) >= manifest["max_candidates"]:
                     break
             if len(variants) >= manifest["max_candidates"]:
                 break
         baseline_report = experiment(str(clone), cfg, sha, None)
-        if baseline_report.get("validation", {}).get("status") == "failed":
+        if (baseline_report.get("validation", {}).get("status") == "failed"
+            or baseline_report.get("gpu_profile_status") == "failed"
+            or (gpu and baseline_report.get("gpu_objective",{}).get("decision") != "baseline_only")):
             (output/"baseline-failure.json").write_text(json.dumps(baseline_report, indent=2, allow_nan=False)+"\n", encoding="utf-8")
-            raise RuntimeError("Baseline validation failed; see baseline-failure.json")
+            raise RuntimeError("Baseline validation or GPU stability failed; see baseline-failure.json")
         for i, variant in enumerate(variants, 1):
             name = f"candidate-{i:03d}"
             row = {"id": name, "path": variant.path, "rule": variant.rule, "line": variant.line}
@@ -123,8 +144,10 @@ def search(repo, cfg, baseline, manifest, output, run, experiment):
                     confirm = experiment(str(clone), cfg, sha, candidate)
                     row["confirmation"] = assess(confirm, manifest)
                     row["confirmation_measurements"] = confirm
-                    row["decision"] = ("review_required" if row["confirmation"]["decision"] == "promising"
-                                       else "validation_failed" if row["confirmation"]["decision"] == "validation_failed" else "not_reproduced")
+                    confirmed=row["confirmation"]["decision"]
+                    row["decision"] = ("review_required" if confirmed == "promising"
+                                       else confirmed if confirmed in ("validation_failed","gpu_profile_failed","gpu_regression","timing_policy_failed")
+                                       else "not_reproduced")
                     if row["decision"] == "review_required":
                         patch = output/(name+".patch")
                         git("diff", "--binary", "--no-ext-diff", "--no-textconv",
@@ -140,6 +163,7 @@ def search(repo, cfg, baseline, manifest, output, run, experiment):
             "baseline_measurements": baseline_report, "manifest": manifest,
             "candidates": records, "generated": len(records),
             "review_required": sum(r["decision"] == "review_required" for r in records),
+            "objective": "gpu_interval_sum" if gpu else "process_wall_clock_seconds",
             "limitations": ["Only marked source sites are transformed.",
                             "Configured tests do not establish program equivalence.",
                             "Wall-clock heuristics and repeat trials are not statistical proof.",
