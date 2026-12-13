@@ -4,6 +4,7 @@ import random
 from itertools import combinations, product
 from .composition import Candidate, compatible, MAX_EDITS
 from .rules import generate_edits
+from .interactions import pair_credit
 
 STRATEGIES=("exhaustive","random","adaptive")
 MAX_POOL=4096
@@ -29,7 +30,7 @@ def configure_search(manifest):
     if not isinstance(domains,dict) or len(domains)>MAX_EDITS:
         raise ValueError("domains must map marked path:line sites to allowed rule identifiers")
     for site,choices in domains.items():
-        if not isinstance(site,str) or ":" not in site or not isinstance(choices,list) or not choices or any(
+        if not isinstance(site,str) or ":" not in site or not isinstance(choices,list) or any(
             not isinstance(c,str) or not c for c in choices) or len(set(choices))!=len(choices):
             raise ValueError("Invalid parameter domain")
     exclusions=manifest.setdefault("exclude_combinations",[])
@@ -61,7 +62,7 @@ class ParameterSpace:
             for key,value in constraint.items():
                 if key not in groups or value not in {e.rule for e in groups[key]}:
                     raise ValueError("Unknown site or variant in exclusion: "+key)
-        self.groups=list(groups.values())
+        self.groups=[g for g in groups.values() if g]
         self.depth=min(manifest.get("max_changes",1),len(self.groups))
         self.exclusions=[set(c.items()) for c in manifest["exclude_combinations"]]
         # Coefficients of product(1 + number_of_alternatives*x), truncated to depth.
@@ -150,6 +151,8 @@ class Scheduler:
         self.rewards={}
         self.observations={}
         self.rejected=set()
+        self.completed=[]
+        self.pair_rewards={}
 
     def next(self):
         if not self.pending or len(self.history)>=self.cfg["max_candidates"]:
@@ -171,7 +174,8 @@ class Scheduler:
                     keys=[edit_key(e) for e in c.edits]
                     known=[self.rewards[k] for k in keys if k in self.rewards]
                     novelty=sum(k not in self.observations for k in keys)/len(keys)
-                    return sum(known)/len(keys)+.05*novelty-.1*sum(k in self.rejected for k in keys)/len(keys)
+                    pair_score=sum(self.pair_rewards.get(tuple(sorted(pair)),0) for pair in combinations(keys,2))
+                    return sum(known)/len(keys)+.05*novelty-.1*sum(k in self.rejected for k in keys)/len(keys)+pair_score/max(1,len(keys)-1)
                 index=max(range(len(self.pending)),key=lambda i:priority(self.pending[i]))
                 score=priority(self.pending[index])
                 reason="evidence_priority"
@@ -184,6 +188,9 @@ class Scheduler:
 
     def observe(self,candidate,row):
         keys=[edit_key(e) for e in candidate.edits]
+        if "changes" in row and "id" in row:
+            self.completed.append(row)
+            self.pair_rewards=pair_credit(self.completed)
         for key in keys:
             self.observations[key]=self.observations.get(key,0)+1
         if row["decision"]=="review_required":
