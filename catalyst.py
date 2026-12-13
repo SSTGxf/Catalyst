@@ -34,7 +34,10 @@ from validation.policy import configure_policy, validation_gate, timing_gate
 from git_tools import find_git, doctor
 from provenance import configure_provenance, identity
 
-VERSION = "0.4.11"
+from profiling.gpu.config import configure_gpu
+from profiling.gpu.runner import collect_gpu
+
+VERSION = "0.5.4"
 
 def command(value):
     if not isinstance(value, list) or not value or any(
@@ -67,7 +70,7 @@ def load_config(path):
     if type(threshold) not in (int, float) or not math.isfinite(threshold) or not 0 <= threshold < 100:
         raise ValueError("min_improvement_percent must be in [0, 100)")
     prof = cfg.setdefault("profiling", {})
-    if not isinstance(prof, dict) or set(prof) - {"telemetry", "python", "interval_seconds", "command", "windows"}:
+    if not isinstance(prof, dict) or set(prof) - {"telemetry", "python", "interval_seconds", "command", "windows", "gpu"}:
         raise ValueError("Invalid profiling configuration")
     for key in ("telemetry", "python"):
         if type(prof.setdefault(key, False)) is not bool:
@@ -99,6 +102,8 @@ def load_config(path):
             cols = exp["columns"]
             if not isinstance(cols, dict) or set(cols) != {"pid", "module", "function", "weight"} or any(not isinstance(v, str) or not v for v in cols.values()) or len(set(cols.values())) != 4:
                 raise ValueError("Specify four distinct WPA CSV column names")
+    if "gpu" in prof:
+        configure_gpu(prof["gpu"], command)
     configure(cfg.setdefault("validation", []), command)
     configure_memory(cfg.setdefault("memory_checks", []), command)
     configure_stress(cfg.setdefault("stress_checks", []), command)
@@ -245,6 +250,9 @@ def experiment(repo, cfg, baseline, candidate, trace_dir=None):
                 measured["python"] = PythonProfiler().collect(argv, paths[label], timeout)
             if native is not None:
                 measured["windows"] = WindowsProfiler(trace_dir / label, native.get("export")).collect(argv, paths[label], timeout)
+            if prof.get("gpu"):
+                # A dedicated pass, never included in primary wall-clock samples.
+                measured["gpu"] = collect_gpu(prof["gpu"], paths[label], timeout)
             summary["profiling"] = measured
             summary["analysis"] = analyze(summary, measured.get("telemetry"), measured.get("python"), measured.get("windows"))
         report = {
@@ -260,7 +268,16 @@ def experiment(repo, cfg, baseline, candidate, trace_dir=None):
             "acceptance": {"validation": gate, "timing": {"status": "baseline_only"}},
             "benchmark_status": "completed",
         }
+        gpu_failures = [label for label, s in summaries.items()
+                        if s.get("profiling", {}).get("gpu", {}).get("status") == "error"
+                        and s["profiling"]["gpu"]["required"]]
+        report["gpu_profile_status"] = "failed" if gpu_failures else "completed" if prof.get("gpu") else "not_configured"
+        report["gpu_profile_failures"] = gpu_failures
         report["warnings"] = []
+        if gpu_failures:
+            report["warnings"].append("Required GPU evidence is unavailable; do not accept this comparison.")
+        if prof.get("gpu"):
+            report["warnings"].append("GPU evidence is collected separately; primary benchmark remains process-wall time.")
         if any(s["median_seconds"] < .5 for s in summaries.values()):
             report["warnings"].append("Sub-500 ms process-wall workload: startup and host overhead may dominate; not GPU kernel timing.")
         if any(s.get("upstream",{}).get("verification") == "tree_mismatch" for s in summaries.values()):
@@ -274,6 +291,8 @@ def experiment(repo, cfg, baseline, candidate, trace_dir=None):
                 report["comparison"]["decision"] = "timing_policy_failed"
             elif report["comparison"]["signal"] != "faster" and cfg["test"]:
                 report["comparison"]["decision"] = "not_improved"
+        if candidate is not None and gpu_failures:
+            report["comparison"]["decision"] = "gpu_profile_failed"
         return report
 
 def main():
@@ -308,6 +327,8 @@ def main():
         if git_status["status"] != "ok":
             raise RuntimeError(git_status["error"])
         if args.mutations:
+            if cfg.get("profiling", {}).get("gpu"):
+                raise ValueError("GPU profiling is supported in direct experiments only until GPU mutation gates are implemented")
             if "candidate" in cfg.get("provenance", {}):
                 raise ValueError("Mutation mode cannot declare upstream identity for generated candidates")
             if not args.patch_dir or args.candidate is not None or args.trace_dir or args.text:
@@ -324,7 +345,7 @@ def main():
             json.dump(report, f, indent=2, allow_nan=False)
             f.write("\n")
         print(render(report) if args.text else json.dumps(report, indent=2, allow_nan=False))
-        if report.get("validation", {}).get("status") == "failed":
+        if report.get("validation", {}).get("status") == "failed" or report.get("gpu_profile_status") == "failed":
             return 2
     except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
         print(f"Catalyst failed: {exc}", file=sys.stderr)
