@@ -159,12 +159,20 @@ int main(int argc,char** argv) {
         catalyst::TimestampPair timestamps(c.device,qs[family].timestampValidBits);
         std::ostringstream events;
         for(unsigned long i=0;i<reps;++i){
+            void* reset_ptr=nullptr;
+            check(vkMapMemory(c.device,c.memory,0,bytes,0,&reset_ptr),"map reset");
+            auto* reset_values=static_cast<uint32_t*>(reset_ptr);
+            for(uint32_t j=0;j<elements;++j) reset_values[j]=0;
+            vkUnmapMemory(c.device,c.memory);
             check(vkResetFences(c.device,1,&c.fence),"reset fence");
             check(vkResetCommandBuffer(cmd,0),"reset command buffer");
             VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
             check(vkBeginCommandBuffer(cmd,&begin),"begin command buffer");
             vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,c.pipeline);
             vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,c.pipeline_layout,0,1,&set,0,nullptr);
+            VkMemoryBarrier reset_barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+            reset_barrier.srcAccessMask=VK_ACCESS_HOST_WRITE_BIT;reset_barrier.dstAccessMask=VK_ACCESS_SHADER_WRITE_BIT;
+            vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_HOST_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&reset_barrier,0,nullptr,0,nullptr);
             timestamps.begin(cmd);vkCmdDispatch(cmd,groups,1,1);timestamps.end(cmd);
             VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
             barrier.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT;barrier.dstAccessMask=VK_ACCESS_HOST_READ_BIT;
