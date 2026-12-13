@@ -9,11 +9,12 @@ import subprocess
 import tempfile
 
 from .rules import RULES
-from .composition import configure_composition, enumerate_candidates, MAX_SOURCE_BYTES
+from .composition import configure_composition, MAX_SOURCE_BYTES
+from .space import configure_search, ParameterSpace, Scheduler
 
 def load_manifest(path):
     data = json.loads(Path(path).read_text(encoding="utf-8"))
-    if not isinstance(data, dict) or set(data) - {"files", "rules", "max_candidates", "max_relative_mad", "min_win_fraction", "max_changes"}:
+    if not isinstance(data, dict) or set(data) - {"files", "rules", "max_candidates", "max_relative_mad", "min_win_fraction", "max_changes", "strategy", "seed", "pool_size", "domains", "exclude_combinations"}:
         raise ValueError("Invalid mutation manifest")
     files = data.get("files")
     if not isinstance(files, list) or not files or len(files) > 100 or any(
@@ -34,6 +35,7 @@ def load_manifest(path):
         if type(v) not in (int, float) or not math.isfinite(v) or not low <= v <= high:
             raise ValueError(f"Invalid {key}")
     configure_composition(data)
+    configure_search(data)
     return data
 
 def assess(report, manifest):
@@ -77,6 +79,7 @@ def assess(report, manifest):
 
 def search(repo, cfg, baseline, manifest, output, run, experiment):
     depth=configure_composition(manifest)
+    configure_search(manifest)
     gpu=cfg.get("profiling", {}).get("gpu")
     if gpu and not gpu.get("objective"):
         raise ValueError("GPU mutation search requires an explicit GPU objective")
@@ -119,20 +122,29 @@ def search(repo, cfg, baseline, manifest, output, run, experiment):
             if source_bytes>MAX_SOURCE_BYTES:
                 raise ValueError("Mutation source allowlist exceeds 64 MiB")
             sources[path]=data
-        variants=list(enumerate_candidates(sources,manifest["rules"],manifest["max_candidates"],depth))
-        if not gpu and any(e.rule.startswith("glsl_define_") for v in variants for e in v.edits):
+        space=ParameterSpace(sources,manifest)
+        scheduler=Scheduler(space)
+        if not gpu and any(e.rule.startswith("glsl_define_") for group in space.groups for e in group):
             raise ValueError("Shader mutations require GPU objective and correctness tests")
+        plan={"space":space.describe(),"strategy":scheduler.strategy,"seed":manifest["seed"],"pool_count":scheduler.pool_count,
+              "candidate_budget":manifest["max_candidates"]}
+        (output/"plan.json").write_text(json.dumps(plan,indent=2,allow_nan=False)+"\n",encoding="utf-8")
         baseline_report = experiment(str(clone), cfg, sha, None)
         if (baseline_report.get("validation", {}).get("status") == "failed"
             or baseline_report.get("gpu_profile_status") == "failed"
             or (gpu and baseline_report.get("gpu_objective",{}).get("decision") != "baseline_only")):
             (output/"baseline-failure.json").write_text(json.dumps(baseline_report, indent=2, allow_nan=False)+"\n", encoding="utf-8")
             raise RuntimeError("Baseline validation or GPU stability failed; see baseline-failure.json")
-        for i, variant in enumerate(variants, 1):
-            name = f"candidate-{i:03d}"
+        while True:
+            selected=scheduler.next()
+            if selected is None:
+                break
+            variant,selection=selected
+            name = f"candidate-{len(records)+1:03d}"
             first_edit=variant.edits[0]
             row={"id":name,"path":first_edit.path,"rule":first_edit.rule if len(variant.edits)==1 else "combined",
-                 "line":first_edit.line,"changes":variant.describe(),"change_count":len(variant.edits)}
+                 "line":first_edit.line,"changes":variant.describe(),"change_count":len(variant.edits),
+                 "selection":selection}
             git("checkout", "--detach", sha)
             for path,data in variant.materialize(sources).items():
                 (clone/path).write_bytes(data)
@@ -165,6 +177,7 @@ def search(repo, cfg, baseline, manifest, output, run, experiment):
             except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
                 row["decision"] = "experiment_failed"
                 row["error"] = str(exc)[-8192:]
+            scheduler.observe(variant,row)
             records.append(row)
             # Checkpoint each completed candidate, including failures.
             checkpoint=output/"progress.tmp"
@@ -176,10 +189,11 @@ def search(repo, cfg, baseline, manifest, output, run, experiment):
                                                r["confirmation"]["time_reduction_percent"])}
          for r in records if r["decision"]=="review_required"],
         key=lambda r:(-r["conservative_reduction_percent"],r["id"]))
-    return {"schema_version": 2, "mode": "mutation_search", "baseline": sha,
+    return {"schema_version": 3, "mode": "mutation_search", "baseline": sha,
             "baseline_measurements": baseline_report, "manifest": manifest,
             "candidates": records, "generated": len(records),
-            "composition": {"max_changes":depth,"strategy":"singles_then_increasing_depth",
+            "search_plan":plan,
+            "composition": {"max_changes":depth,"strategy":"singles_then_increasing_depth" if scheduler.strategy=="exhaustive" else scheduler.strategy,
                             "combined_candidates":sum(r["change_count"]>1 for r in records)},
             "ranked_review_candidates":ranked,
             "review_required": sum(r["decision"] == "review_required" for r in records),
