@@ -11,7 +11,7 @@ def configure_regressions(cases, command):
         raise ValueError("regression_checks must be a list of up to 32 cases")
     names=set()
     for case in cases:
-        if not isinstance(case,dict) or set(case)-{"name","command","kind","metric","direction","samples","warmups","max_regression_percent","limit"}:
+        if not isinstance(case,dict) or set(case)-{"name","command","kind","metric","direction","samples","warmups","max_regression_percent","limit","max_relative_mad"}:
             raise ValueError("Invalid regression case")
         name=case.get("name")
         if not isinstance(name,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}",name) or name in names:
@@ -32,6 +32,10 @@ def configure_regressions(cases, command):
             n=case.setdefault(key,default)
             if type(n) is not int or not low<=n<=high:
                 raise ValueError(f"Invalid regression {key}")
+        if "max_relative_mad" in case:
+            v=case["max_relative_mad"]
+            if type(v) not in (int,float) or not math.isfinite(v) or not 0<=v<=1:
+                raise ValueError("Invalid regression max_relative_mad")
         if not {"max_regression_percent","limit"}&set(case):
             raise ValueError("Regression check requires a relative or absolute limit")
         for key in ("max_regression_percent","limit"):
@@ -66,6 +70,10 @@ def sample(case,path,timeout,run):
 def evaluate(case,metrics):
     direction=case["direction"]
     failures=[]
+    if "max_relative_mad" in case:
+        for label,m in metrics.items():
+            if (m["median"] == 0 and m["mad"] != 0) or (m["median"] > 0 and m["mad"]/m["median"] > case["max_relative_mad"]):
+                failures.append(label+": unstable secondary metric")
     limit=case.get("limit")
     if limit is not None:
         for label,m in metrics.items():
