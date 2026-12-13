@@ -1,0 +1,85 @@
+{
+  "build": [
+    [
+      "cmake",
+      "-S",
+      ".",
+      "-B",
+      "build"
+    ],
+    [
+      "cmake",
+      "--build",
+      "build",
+      "--config",
+      "Release"
+    ]
+  ],
+  "test": [
+    [
+      "ctest",
+      "--test-dir",
+      "build",
+      "-C",
+      "Release",
+      "--output-on-failure",
+      "--no-tests=error",
+      "-R",
+      "^(apex_v2_multilayer|apex_v2_dropout|v22_gemm_candidates)$"
+    ]
+  ],
+  "benchmark": [
+    "build/Release/biocompute_apex_v2.exe",
+    "2",
+    "8",
+    "32",
+    "4",
+    "2",
+    "64",
+    "12",
+    "build",
+    "0",
+    "0",
+    ".001"
+  ],
+  "samples": 5,
+  "warmups": 2,
+  "timeout_seconds": 900,
+  "min_improvement_percent": 5,
+  "profiling": {
+    "gpu": {
+      "inventory": true,
+      "required": true,
+      "biocompute": {
+        "command": [
+          "build/Release/biocompute_apex_v2.exe",
+          "2",
+          "8",
+          "32",
+          "4",
+          "2",
+          "64",
+          "12",
+          "build",
+          "0",
+          "0",
+          ".001"
+        ],
+        "expected_device": "AMD Radeon RX 5700 XT",
+        "expected_steps": 12,
+        "expected_tokens": 192,
+        "options": {}
+      },
+      "objective": {
+        "captures": 5,
+        "min_improvement_percent": 5,
+        "max_regression_percent": 10,
+        "max_relative_mad": 0.1,
+        "min_win_fraction": 0.8,
+        "max_wall_regression_percent": 10,
+        "loss_atol": 0.0001,
+        "loss_rtol": 0.001
+      }
+    }
+  }
+}
