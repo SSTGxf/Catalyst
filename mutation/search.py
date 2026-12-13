@@ -36,6 +36,8 @@ def load_manifest(path):
 def assess(report, manifest):
     if report.get("validation", {}).get("status") == "failed":
         return {"decision": "validation_failed", "validation": report["validation"]}
+    if report.get("acceptance", {}).get("timing", {}).get("status") == "failed":
+        return {"decision": "timing_policy_failed", "timing": report["acceptance"]["timing"]}
     b = report["revisions"]["baseline"]
     c = report["revisions"]["candidate"]
     bs, cs = b["samples_seconds"], c["samples_seconds"]
