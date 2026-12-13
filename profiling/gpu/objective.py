@@ -80,7 +80,7 @@ def evaluate(captures,policy,source="dispatch"):
     signature,_=sig_fn(all_traces[0])
     reference_losses=losses(all_traces[0]) if source=="biocompute" else None
     loss_failures=[]
-    sequence=[(r["name"],r["work_items"]) for r in sorted(all_traces[0].get("dispatches",[]),key=lambda r:r["sequence"]) if not r["warmup"]] if source=="dispatch" else None
+    sequence=[(r["name"],r["work_items"],r["warmup"]) for r in sorted(all_traces[0].get("dispatches",[]),key=lambda r:r["sequence"])] if source=="dispatch" else None
     metrics={}
     for label,traces in captures.items():
         values=[]
@@ -92,7 +92,7 @@ def evaluate(captures,policy,source="dispatch"):
             if sig!=signature:
                 raise ValueError("Logical dispatch workload/count differs")
             if sequence is not None:
-                current=[(r["name"],r["work_items"]) for r in sorted(trace["dispatches"],key=lambda r:r["sequence"]) if not r["warmup"]]
+                current=[(r["name"],r["work_items"],r["warmup"]) for r in sorted(trace["dispatches"],key=lambda r:r["sequence"])]
                 if current!=sequence:
                     raise ValueError("Logical dispatch sequence differs")
             if reference_losses is not None:
