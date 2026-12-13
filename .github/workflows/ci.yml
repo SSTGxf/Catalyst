@@ -46,3 +46,5 @@ jobs:
       - run: cmake --build gpu-build --parallel 2
       - name: Run real timestamp queries on software Vulkan
         run: python native/vulkan/check_probe.py gpu-build/catalyst_vk_probe gpu-build/probe.spv
+      - name: Compile and verify every shader variant on software Vulkan
+        run: python native/vulkan/check_variants.py
