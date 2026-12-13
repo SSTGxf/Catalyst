@@ -114,4 +114,8 @@ def collect_dispatch(cfg,cwd,timeout):
             return result
         def reject(value):
             raise ValueError("Nonfinite trace constant: "+value)
-        return parse_trace(json.loads(raw,object_pairs_hook=unique,parse_constant=reject),cfg["expected_device"],cfg["min_dispatches"],cfg.get("warmups_per_group",0))
+        result=parse_trace(json.loads(raw,object_pairs_hook=unique,parse_constant=reject),cfg["expected_device"],cfg["min_dispatches"],cfg.get("warmups_per_group",0))
+        for key in ("vendor_id","device_id","driver_version","api_version"):
+            if "expected_"+key in cfg and result["device"][key]!=cfg["expected_"+key]:
+                raise ValueError("Unexpected Vulkan "+key)
+        return result
