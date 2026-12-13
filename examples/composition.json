@@ -1,0 +1,12 @@
+{
+  "files": [
+    "examples/composition_workload.py"
+  ],
+  "rules": [
+    "python_range_sum"
+  ],
+  "max_changes": 2,
+  "max_candidates": 3,
+  "max_relative_mad": 0.1,
+  "min_win_fraction": 0.8
+}
