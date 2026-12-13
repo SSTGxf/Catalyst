@@ -1,0 +1,25 @@
+{
+  "build": [
+    [
+      "{python}",
+      "-m",
+      "py_compile",
+      "examples/mutation_workload.py"
+    ]
+  ],
+  "test": [
+    [
+      "{python}",
+      "examples/mutation_workload.py",
+      "--check"
+    ]
+  ],
+  "benchmark": [
+    "{python}",
+    "examples/mutation_workload.py"
+  ],
+  "warmups": 1,
+  "samples": 5,
+  "timeout_seconds": 30,
+  "min_improvement_percent": 10
+}
