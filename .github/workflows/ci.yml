@@ -33,3 +33,16 @@ jobs:
         run: python -m unittest discover -s tests -p test_reliability.py -v
       - run: python catalyst.py --repo . --config examples/reliability.json --baseline HEAD --candidate HEAD --report ci-reliability.json --text
       - run: python catalyst.py --repo . --config examples/policy.json --baseline HEAD --candidate HEAD --report ci-policy.json --text
+  vulkan-probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install software Vulkan test dependencies
+        run: sudo apt-get update && sudo apt-get install -y libvulkan-dev mesa-vulkan-drivers glslc
+      - run: cmake -S native/vulkan -B gpu-build -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build gpu-build --parallel 2
+      - name: Run real timestamp queries on software Vulkan
+        run: python native/vulkan/check_probe.py gpu-build/catalyst_vk_probe gpu-build/probe.spv
