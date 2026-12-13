@@ -1,0 +1,11 @@
+{
+  "files": [
+    "examples/mutation_workload.py"
+  ],
+  "rules": [
+    "python_range_sum"
+  ],
+  "max_candidates": 4,
+  "max_relative_mad": 0.05,
+  "min_win_fraction": 0.8
+}
