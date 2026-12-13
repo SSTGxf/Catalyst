@@ -2,7 +2,7 @@
 
 An experimental, evidence-driven software optimization engine.
 
-Catalyst v0.4.11 builds on isolated Git revision benchmarking with optional process telemetry, Python function profiling, call graphs and evidence-based optimization suggestions. Opt-in mutation search now generates constrained source variants in disposable clones and exports reviewable patches. Optional differential output, numerical, image, memory, repeated-workload and secondary regression gates reject incorrect candidates before timing. It does not claim to prove program equivalence.
+Catalyst v0.5.4 builds on isolated Git revision benchmarking with optional process telemetry, Python function profiling, call graphs and evidence-based optimization suggestions. Opt-in mutation search now generates constrained source variants in disposable clones and exports reviewable patches. Optional differential output, numerical, image, memory, repeated-workload and secondary regression gates reject incorrect candidates before timing. It does not claim to prove program equivalence.
 
 ## Quick start
 
@@ -40,7 +40,7 @@ The CMake example is illustrative; configure commands for the actual project. Pa
 
 Each revision is resolved to a commit SHA, built and tested in a separate temporary Git worktree. Benchmark samples alternate revision order to reduce drift. Reports contain raw wall-clock samples, median, median absolute deviation, revision identity, settings and host metadata. Failed builds and correctness tests reject the experiment with a structured report; failed benchmark processes abort the experiment. A candidate is never merged or modified automatically.
 
-A performance signal is descriptive, not statistical proof. Keep conditions stable, use representative tests and reproduce results before accepting changes. Startup overhead is included. GPU timing and application-specific metrics remain future work.
+A performance signal is descriptive, not statistical proof. Keep conditions stable, use representative tests and reproduce results before accepting changes. Startup overhead is included. Primary timing remains process-wall time; optional application metrics and separate Vulkan dispatch evidence are supported.
 
 **Security:** only run trusted repositories and configurations. Commands execute with your account's privileges; Git worktrees provide filesystem separation, not a security sandbox. No automatic network access restrictions or subprocess-tree containment are promised.
 
@@ -104,6 +104,17 @@ python catalyst.py --git "F:/MinGit/cmd/git.exe" --doctor
 
 Portable Git selection, actual commit/tree identity and declared snapshot provenance, structured build/test rejection reports, clean informational output and short-workload warnings address the physical pilot findings. See [v0.4.10 notes](docs/v0.4.10.md).
 
+## GPU profiling (v0.5.4)
+
+```powershell
+cmake -S native/vulkan -B gpu-build
+cmake --build gpu-build --config Release
+.\gpu-build\Release\catalyst_vk_probe.exe --list
+python native/vulkan/check_probe.py gpu-build/Release/catalyst_vk_probe.exe gpu-build/probe.spv 0
+```
+
+Select the actual adapter index. Opt-in GPU profiling supports OS inventory, explicit-adapter Windows CIM or Linux AMDGPU counters, and validated Vulkan dispatch timestamp traces from instrumented applications. The native fixture checks its compute output every iteration. GPU timing remains separate from the primary wall-clock benchmark; no production target instrumentation or physical GPU performance improvement is claimed. See [GPU profiling setup and schema](docs/v0.5.md).
+
 ## Roadmap
 
 - v0.1 — isolated builds, tests, repeated wall-clock benchmarks and JSON reports
@@ -114,8 +125,9 @@ Portable Git selection, actual commit/tree identity and declared snapshot proven
 - v0.4.4–0.4.5 — memory diagnostics and stress/repeatability gates (Windows/Linux CI passed)
 - v0.4.6–0.4.9 — secondary regression workloads, unified acceptance policy, integration tests and BioCompute pilot template (CI passed; operator-reported physical baseline passed)
 - v0.4.10 — pilot stabilization
-- v0.4.11 — Git invocation-path portability fix; name-sensitive wrapper regression test (verification pending)
-- v0.5 — GPU profiling and application metric adapters
+- v0.4.11 — Git invocation-path portability fix (Windows/Linux CI and Muse retest passed)
+- v0.5.0–0.5.4 — GPU inventory, adapter telemetry, Vulkan timestamp producer and dispatch evidence (verification pending)
+- v0.5.5–0.5.9 — GPU bottleneck analysis, shader variants, GPU acceptance, BioCompute integration and physical validation
 - v0.6+ — experimental search, hardware-specific tuning and persistent experiment ledger
 
 No license has been selected yet.
