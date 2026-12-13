@@ -39,7 +39,7 @@ from profiling.gpu.config import configure_gpu
 from profiling.gpu.runner import collect_gpu
 from profiling.gpu.objective import collect_objective, apply_wall_guard, objective_metric
 
-VERSION = "0.6.7"
+VERSION = "0.6.9"
 
 def command(value):
     if not isinstance(value, list) or not value or any(
@@ -343,6 +343,13 @@ def main():
     parser.add_argument("--patch-dir", help="New directory for mutation results and review patches")
     parser.add_argument("--git", help="Absolute Git executable path (including portable MinGit)")
     parser.add_argument("--cmake", help="Absolute CMake executable path (optional portable installation)")
+    parser.add_argument("--discover", action="store_true", help="Read-only local Git project discovery")
+    parser.add_argument("--plan-dir", help="New directory for reviewable discovery proposals")
+    parser.add_argument("--build-system", choices=("cmake","python","cargo","msbuild","make"))
+    parser.add_argument("--benchmark-json", help="Explicit JSON array of benchmark arguments for discovery")
+    parser.add_argument("--profile-report", help="Matching baseline Catalyst profile JSON for discovery priorities")
+    parser.add_argument("--compiler-cache", action="store_true", help="Propose an existing ccache/sccache launcher for CMake")
+    parser.add_argument("--resume-from", help="Recover planning evidence from a previous v0.6.9 patch directory")
     parser.add_argument("--doctor", action="store_true", help="Check Git and optional CMake availability")
     args = parser.parse_args()
     if args.git:
@@ -353,6 +360,39 @@ def main():
         result = doctor()
         print(json.dumps(result,indent=2))
         return 0 if result["git"]["status"] == "ok" else 1
+    if args.discover:
+        if not args.repo or any((args.config,args.mutations,args.candidate,args.patch_dir,args.trace_dir,args.resume_from,args.text)):
+            parser.error("--discover requires --repo and excludes experiment options")
+        try:
+            from integration.discovery import discover
+            profile=None
+            if args.profile_report:
+                p=Path(args.profile_report)
+                if p.stat().st_size>32*1024*1024:
+                    raise ValueError("Profile report exceeds discovery limit")
+                profile=json.loads(p.read_text(encoding="utf-8"))
+            benchmark=json.loads(args.benchmark_json) if args.benchmark_json else None
+            result=discover(args.repo,args.baseline,benchmark,args.build_system,args.compiler_cache,profile)
+            if args.plan_dir:
+                out=Path(args.plan_dir)
+                out.mkdir(parents=True,exist_ok=False)
+                for filename,value in (("discovery.json",result),("config.proposed.json",result["proposed_config"]),
+                                       ("mutations.proposed.json",result["proposed_manifest"])):
+                    if value is not None:
+                        (out/filename).write_text(json.dumps(value,indent=2,allow_nan=False)+"\n",encoding="utf-8")
+            if args.report:
+                with Path(args.report).open("x",encoding="utf-8") as f:
+                    json.dump(result,f,indent=2,allow_nan=False)
+                    f.write("\n")
+            print(json.dumps(result,indent=2,allow_nan=False))
+            return 0
+        except (OSError,ValueError,RuntimeError,subprocess.TimeoutExpired) as exc:
+            print(f"Discovery failed: {exc}",file=sys.stderr)
+            return 1
+    if any((args.plan_dir,args.build_system,args.benchmark_json,args.profile_report,args.compiler_cache)):
+        parser.error("Discovery options require --discover")
+    if args.resume_from and not args.mutations:
+        parser.error("--resume-from requires mutation search")
     if not all((args.repo,args.config,args.report)):
         parser.error("--repo, --config and --report are required unless using --doctor")
     try:
@@ -372,7 +412,7 @@ def main():
             if not args.patch_dir or args.candidate is not None or args.trace_dir or args.text:
                 raise ValueError("Mutation mode requires --patch-dir and excludes --candidate, --trace-dir and --text")
             manifest = load_manifest(args.mutations)
-            report = search(args.repo, cfg, args.baseline, manifest, args.patch_dir, run, experiment)
+            report = search(args.repo, cfg, args.baseline, manifest, args.patch_dir, run, experiment, args.resume_from)
             report["catalyst_version"] = VERSION
         else:
             if args.patch_dir:
