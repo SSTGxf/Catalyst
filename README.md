@@ -2,7 +2,7 @@
 
 An experimental, evidence-driven software optimization engine.
 
-Catalyst v0.6.5 builds on isolated Git revision benchmarking with optional process telemetry, Python function profiling, call graphs and evidence-based optimization suggestions. Opt-in mutation search now generates constrained source variants in disposable clones and exports reviewable patches. GPU objectives now drive bounded GLSL variants with repeated, matched captures and independent confirmation. Optional differential output, numerical, image, memory, repeated-workload and secondary regression gates reject incorrect candidates before timing. It does not claim to prove program equivalence.
+Catalyst v0.6.7 builds on isolated Git revision benchmarking with optional process telemetry, Python function profiling, call graphs and evidence-based optimization suggestions. Opt-in mutation search now generates constrained source variants in disposable clones and exports reviewable patches. GPU objectives now drive bounded GLSL variants with repeated, matched captures and independent confirmation. Optional differential output, numerical, image, memory, repeated-workload and secondary regression gates reject incorrect candidates before timing. It does not claim to prove program equivalence.
 
 ## Quick start
 
@@ -153,6 +153,16 @@ python tools/hardware_report.py --vulkan-probe gpu-build/Release/catalyst_vk_pro
 
 The native Vulkan probe discovers actual limits and automatically filters incompatible probe variants without a GPU-model allowlist. DXGI feature-level discovery is available independently on Windows; NVIDIA telemetry is read-only. Confirmed pair interactions inform adaptive selection. PresentMon v1-format frame objectives support mean, P95/P99 and worst-one-percent mean present intervals with independent confirmation; the editable Pinyon Shift template requires a real deterministic engine benchmark. See [v0.6.5 design and testing](docs/v0.6.5.md). Live physical verification remains outstanding.
 
+## Multi-objective and persistent search (v0.6.7)
+
+Mutation manifests can rank freshly confirmed candidates against multiple metrics, including named repeated regression workloads (e.g. measured memory), wall time and PresentMon frame pacing. The report includes conservative objective vectors, weighted scores and the nondominated Pareto frontier. An opt-in scoped SQLite ledger provides discounted historical priors; old results never authorize patches. Optional experiment-call and soft time budgets bound search. See [v0.6.7 design and usage](docs/v0.6.7.md).
+
+```powershell
+python native/vulkan/compare_strategies.py --probe gpu-build/Release/catalyst_vk_probe.exe --adapter 0 --seeds 42 73 101 --adaptive-candidates 8 --output strategy-study
+```
+
+The study pins a baseline and compares exhaustive and adaptive trials with the same capture settings, preserving failed runs and reporting confirmed performance and experimental cost.
+
 ## Roadmap
 
 - v0.1 — isolated builds, tests, repeated wall-clock benchmarks and JSON reports
@@ -168,7 +178,8 @@ The native Vulkan probe discovers actual limits and automatically filters incomp
 - v0.5.5–0.5.9 — warmup-aware GPU analysis, marked shader variants, matched repeated GPU objectives, BioCompute native aggregate bridge, physical experiment runner (physical optimization validation pending)
 - v0.6.0 — bounded multi-change search foundation (CI passed; operator-reported physical RX 5700 XT experiment confirmed six candidates)
 - v0.6.1–0.6.3 — explicit parameter spaces, randomized/adaptive search and toolchain/measurement improvements (CI passed)
-- v0.6.4–0.6.5 — confirmed interaction analysis, cross-vendor discovery, probe capability constraints, NVIDIA telemetry and frame-time objective (verification pending)
-- v0.6.6+ — multi-objective search, wider hardware-aware planning, production engine validation and persistent experiment ledger
+- v0.6.4–0.6.5 — confirmed interaction analysis, cross-vendor discovery, probe capability constraints, NVIDIA telemetry and frame-time objective (CI passed; Muse-reported RX 5700 XT exhaustive and adaptive physical results passed; live frame capture pending)
+- v0.6.6–0.6.7 — constrained Pareto optimization, persistent experiment ledger, historical priors, bounded budgets and multi-seed strategy study (fresh verification pending)
+- v0.6.8+ — production engine integration and broader physical validation
 
 No license has been selected yet.
