@@ -6,25 +6,7 @@ def configure_gpu(cfg, command):
     if not isinstance(cfg,dict) or set(cfg)-{"inventory","telemetry","dispatch","required","objective","biocompute"}:
         raise ValueError("Invalid GPU profiling configuration")
     if not cfg:
-        if "objective" in cfg:
-        if not cfg.get("dispatch") or not cfg["required"]:
-            raise ValueError("GPU objective requires mandatory dispatch evidence")
-        configure_objective(cfg["objective"])
-    if "dispatch" in cfg:
-        n=cfg["dispatch"].setdefault("warmups_per_group",0)
-        if type(n) is not int or not 0<=n<=1000:
-            raise ValueError("Invalid GPU warmup count")
-    if "biocompute" in cfg:
-        b=cfg["biocompute"]
-        if not isinstance(b,dict) or set(b)!={"command","expected_device","expected_steps","expected_tokens"}:
-            raise ValueError("Invalid BioCompute profiler configuration")
-        command(b["command"])
-        if not isinstance(b["expected_device"],str) or not b["expected_device"]:
-            raise ValueError("BioCompute requires exact device name")
-        for k in ("expected_steps","expected_tokens"):
-            if type(b[k]) is not int or b[k]<=0:
-                raise ValueError("Invalid BioCompute "+k)
-    return cfg
+        return cfg
     for key,default in (("inventory",True),("required",True)):
         if type(cfg.setdefault(key,default)) is not bool:
             raise ValueError("GPU "+key+" must be boolean")
@@ -59,4 +41,22 @@ def configure_gpu(cfg, command):
         n=d.setdefault("min_dispatches",1)
         if type(n) is not int or not 1<=n<=100000:
             raise ValueError("Invalid minimum dispatch count")
+    if "objective" in cfg:
+        if not cfg.get("dispatch") or not cfg["required"]:
+            raise ValueError("GPU objective requires mandatory dispatch evidence")
+        configure_objective(cfg["objective"])
+    if "dispatch" in cfg:
+        n=cfg["dispatch"].setdefault("warmups_per_group",0)
+        if type(n) is not int or not 0<=n<=1000:
+            raise ValueError("Invalid GPU warmup count")
+    if "biocompute" in cfg:
+        b=cfg["biocompute"]
+        if not isinstance(b,dict) or set(b)!={"command","expected_device","expected_steps","expected_tokens"}:
+            raise ValueError("Invalid BioCompute profiler configuration")
+        command(b["command"])
+        if not isinstance(b["expected_device"],str) or not b["expected_device"]:
+            raise ValueError("BioCompute requires exact device name")
+        for k in ("expected_steps","expected_tokens"):
+            if type(b[k]) is not int or b[k]<=0:
+                raise ValueError("Invalid BioCompute "+k)
     return cfg
