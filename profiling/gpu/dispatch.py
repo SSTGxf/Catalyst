@@ -14,7 +14,7 @@ def integer(v,lo,hi,name):
         raise ValueError("Invalid "+name)
     return v
 
-def parse_trace(obj,expected_device,min_dispatches=1):
+def parse_trace(obj,expected_device,min_dispatches=1,warmups_per_group=0):
     if not isinstance(obj,dict) or obj.get("schema")!="catalyst.vulkan.dispatch.v1":
         raise ValueError("Unsupported GPU trace schema")
     device=obj.get("device")
@@ -57,19 +57,33 @@ def parse_trace(obj,expected_device,min_dispatches=1):
             raise ValueError("Invalid dispatch group dimensions")
         for v in shape:
             integer(v,1,2**32-1,"group dimension")
-        row={"name":name,"sequence":seq,"groups":shape,"duration_ns":ns,"start_tick":start,"end_tick":end}
+        row={"name":name,"sequence":seq,"groups":shape,"duration_ns":ns,"start_tick":start,"end_tick":end,
+             "interval_upper_bound_ns":bound}
+        if "work_items" in event:
+            row["work_items"]=integer(event["work_items"],1,2**53-1,"logical work items")
         rows.append(row)
-        groups.setdefault((name,tuple(shape)),[]).append(ns)
+    # Warmups are counted per logical workload, not by arbitrary file ordering.
+    counts={}
+    for row in sorted(rows,key=lambda r:r["sequence"]):
+        key=(row["name"],tuple(row["groups"]),row.get("work_items"))
+        counts[key]=counts.get(key,0)+1
+        row["warmup"]=counts[key]<=warmups_per_group
+        if not row["warmup"]:
+            groups.setdefault(key,[]).append(row["duration_ns"])
+    measured=[r for r in rows if not r["warmup"]]
+    if len(measured)<min_dispatches or len(groups)!=len(counts):
+        raise ValueError("Insufficient measured dispatches after warmup exclusion")
     ranked=[]
-    total=sum(r["duration_ns"] for r in rows)
-    for (name,shape),values in groups.items():
+    total=sum(r["duration_ns"] for r in measured)
+    for (name,shape,work),values in groups.items():
         med=statistics.median(values)
-        ranked.append({"name":name,"groups":list(shape),"count":len(values),"sum_ns":sum(values),
+        ranked.append({"name":name,"groups":list(shape),"work_items":work,"count":len(values),"sum_ns":sum(values),
                        "median_ns":med,"mad_ns":statistics.median(abs(x-med) for x in values),
-                       "share_of_interval_sum":sum(values)/total})
+                       "share_of_interval_sum":sum(values)/total,"relative_mad":statistics.median(abs(x-med) for x in values)/med})
     ranked.sort(key=lambda r:-r["sum_ns"])
     return {"status":"ok","backend":"vulkan_timestamp_queries","device":device,
-            "dispatch_count":len(rows),"dispatches":rows,"ranked_dispatches":ranked,"interval_sum_ns":total,
+            "dispatch_count":len(rows),"measured_dispatch_count":len(measured),"warmup_dispatch_count":len(rows)-len(measured),
+            "dispatches":rows,"ranked_dispatches":ranked,"interval_sum_ns":total,
             "limitations":["Application-produced timestamp intervals are not independent instrumentation.",
                            "Interval sums can double-count overlapping execution and are not GPU frame time.",
                            "Timestamp intervals may include dependencies and scheduling; not shader-only cycles."]}
@@ -97,4 +111,4 @@ def collect_dispatch(cfg,cwd,timeout):
                     raise ValueError("Duplicate GPU trace key")
                 result[k]=v
             return result
-        return parse_trace(json.loads(raw,object_pairs_hook=unique),cfg["expected_device"],cfg["min_dispatches"])
+        return parse_trace(json.loads(raw,object_pairs_hook=unique),cfg["expected_device"],cfg["min_dispatches"],cfg.get("warmups_per_group",0))
