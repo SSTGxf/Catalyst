@@ -137,11 +137,16 @@ def collect_objective(cfg,paths,timeout,collector=None):
     source="dispatch" if "dispatch" in cfg else "biocompute"
     collector=collector or (collect_dispatch if source=="dispatch" else collect_biocompute)
     captures={label:[] for label in paths}
+    evidence_count=0
     try:
         for i in range(cfg["objective"]["captures"]):
             labels=list(paths)
             for label in labels if i%2==0 else reversed(labels):
-                captures[label].append(collector(cfg[source],paths[label],timeout))
+                trace=collector(cfg[source],paths[label],timeout)
+                evidence_count+=len(trace.get("dispatches",trace.get("kernels",[])))
+                if evidence_count>200000:
+                    raise ValueError("GPU objective evidence exceeds 200000 event records")
+                captures[label].append(trace)
         return evaluate(captures,cfg["objective"],source)
     except (OSError,ValueError,RuntimeError,KeyError,TypeError,OverflowError,RecursionError,subprocess.SubprocessError) as exc:
         return {"status":"error","source":source,"decision":"gpu_profile_failed","error":str(exc)[-4096:],"captures":captures}
