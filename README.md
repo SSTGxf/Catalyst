@@ -2,7 +2,7 @@
 
 An experimental, evidence-driven software optimization engine.
 
-Catalyst v0.5.9 builds on isolated Git revision benchmarking with optional process telemetry, Python function profiling, call graphs and evidence-based optimization suggestions. Opt-in mutation search now generates constrained source variants in disposable clones and exports reviewable patches. GPU objectives now drive bounded GLSL variants with repeated, matched captures and independent confirmation. Optional differential output, numerical, image, memory, repeated-workload and secondary regression gates reject incorrect candidates before timing. It does not claim to prove program equivalence.
+Catalyst v0.6.0 builds on isolated Git revision benchmarking with optional process telemetry, Python function profiling, call graphs and evidence-based optimization suggestions. Opt-in mutation search now generates constrained source variants in disposable clones and exports reviewable patches. GPU objectives now drive bounded GLSL variants with repeated, matched captures and independent confirmation. Optional differential output, numerical, image, memory, repeated-workload and secondary regression gates reject incorrect candidates before timing. It does not claim to prove program equivalence.
 
 ## Quick start
 
@@ -125,6 +125,14 @@ python native/vulkan/run_search.py --probe gpu-build/Release/catalyst_vk_probe.e
 
 Select the actual adapter index; Linux single-config builds use gpu-build/catalyst_vk_probe. This evaluates six explicitly marked workgroup and items-per-thread variants with unchanged logical work, separate correctness tests, five matched captures per revision and independent confirmation. No patch is exported unless the configured GPU objective and all gates pass. The BioCompute native aggregate profiling template is examples/biocompute-gpu-windows.json; it uses the existing Apex V2 profiler and loss comparison without changing the target repo. See [v0.5.9 architecture and run instructions](docs/v0.5.9.md). Software Vulkan variant execution has passed; physical speedup testing remains outstanding.
 
+## Multi-change search (v0.6.0)
+
+```powershell
+python catalyst.py --repo . --config examples/composition-benchmark.json --mutations examples/composition.json --patch-dir composition-run --report composition-results.json
+```
+
+Set `max_changes` (1–4, default 1) in a mutation manifest to compose independently marked changes within or across files. The deterministic planner tests singles before combinations, rejects overlapping edits, retains all existing correctness/confirmation gates and exports one review patch per accepted combination. The native Vulkan runner supports `--max-changes 2` for 15 non-baseline shader configurations. See [v0.6.0 design and Pinyon Shift developer preview](docs/v0.6.md). DirectX and engine-specific frame-time capture are still planned.
+
 ## Roadmap
 
 - v0.1 — isolated builds, tests, repeated wall-clock benchmarks and JSON reports
@@ -138,6 +146,7 @@ Select the actual adapter index; Linux single-config builds use gpu-build/cataly
 - v0.4.11 — Git invocation-path portability fix (Windows/Linux CI and Muse retest passed)
 - v0.5.0–0.5.4 — GPU inventory, adapter telemetry, Vulkan timestamp producer and dispatch evidence (CI passed; operator-reported RX 5700 XT probe passed)
 - v0.5.5–0.5.9 — warmup-aware GPU analysis, marked shader variants, matched repeated GPU objectives, BioCompute native aggregate bridge, physical experiment runner (physical optimization validation pending)
-- v0.6+ — experimental search, hardware-specific tuning and persistent experiment ledger
+- v0.6.0 — bounded multi-change search foundation (fresh verification pending)
+- v0.6.1+ — parameter-space modeling, adaptive search, interaction analysis, hardware-specific tuning and persistent experiment ledger
 
 No license has been selected yet.
