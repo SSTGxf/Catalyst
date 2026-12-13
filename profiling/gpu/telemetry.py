@@ -64,7 +64,7 @@ def windows_counters(data,adapter):
 
 def collect_telemetry(cfg,cwd,timeout):
     backend=cfg["backend"]
-    if (backend=="linux_amdgpu" and platform.system()!="Linux") or (backend=="windows_pdh" and platform.system()!="Windows"):
+    if (backend=="linux_amdgpu" and platform.system()!="Linux") or (backend=="windows_cim" and platform.system()!="Windows"):
         raise RuntimeError("GPU telemetry backend is unsupported on this OS")
     argv=resolve_argv(cfg["command"],cwd)
     samples=[]
