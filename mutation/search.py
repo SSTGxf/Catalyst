@@ -1,0 +1,135 @@
+"""Bounded mutation search over committed sources; never writes to target Git refs."""
+import copy
+import json
+import math
+from pathlib import Path, PurePosixPath
+import statistics
+import subprocess
+import tempfile
+
+from .rules import generate, RULES
+
+def load_manifest(path):
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or set(data) - {"files", "rules", "max_candidates", "max_relative_mad", "min_win_fraction"}:
+        raise ValueError("Invalid mutation manifest")
+    files = data.get("files")
+    if not isinstance(files, list) or not files or len(files) > 100 or any(
+        not isinstance(p, str) or not p or "\\" in p or ":" in p or "\0" in p or
+        PurePosixPath(p).is_absolute() or any(part in ("", ".", "..", ".git") for part in p.split("/"))
+        for p in files
+    ) or len(set(files)) != len(files):
+        raise ValueError("files must contain 1–100 unique repository-relative paths")
+    rules = data.get("rules", list(RULES))
+    if not isinstance(rules, list) or not rules or any(not isinstance(r, str) or r not in RULES for r in rules):
+        raise ValueError("Unknown mutation rules")
+    data["rules"] = rules
+    limit = data.setdefault("max_candidates", 12)
+    if type(limit) is not int or not 1 <= limit <= 100:
+        raise ValueError("max_candidates must be an integer from 1 to 100")
+    for key, default, low, high in (("max_relative_mad", .05, 0, 1), ("min_win_fraction", .8, .5, 1)):
+        v = data.setdefault(key, default)
+        if type(v) not in (int, float) or not math.isfinite(v) or not low <= v <= high:
+            raise ValueError(f"Invalid {key}")
+    return data
+
+def assess(report, manifest):
+    b = report["revisions"]["baseline"]
+    c = report["revisions"]["candidate"]
+    bs, cs = b["samples_seconds"], c["samples_seconds"]
+    if not bs or len(bs) != len(cs) or any(not math.isfinite(x) or x <= 0 for x in bs+cs):
+        raise ValueError("Invalid paired measurements")
+    win = sum(y < x for x,y in zip(bs, cs))/len(bs)
+    noise = max(b["mad_seconds"]/b["median_seconds"], c["mad_seconds"]/c["median_seconds"])
+    if not report["configured_tests_passed"]:
+        decision = "unvalidated"
+    elif noise > manifest["max_relative_mad"]:
+        decision = "unstable"
+    elif report["comparison"]["signal"] != "faster" or win < manifest["min_win_fraction"]:
+        decision = "not_improved"
+    else:
+        decision = "promising"
+    return {"decision": decision, "win_fraction": win, "max_relative_mad": noise,
+            "time_reduction_percent": report["comparison"]["time_reduction_percent"]}
+
+def search(repo, cfg, baseline, manifest, output, run, experiment):
+    if not cfg["test"]:
+        raise ValueError("Mutation search requires explicit correctness test commands")
+    if cfg["samples"] < 5:
+        raise ValueError("Mutation search requires at least five timing samples")
+    # Profiling passes are independent of the mutation timing experiment.
+    cfg = copy.deepcopy(cfg)
+    cfg["profiling"] = {}
+    output = Path(output).resolve()
+    output.mkdir(parents=True, exist_ok=False)
+    timeout = cfg["timeout_seconds"]
+    local = Path(repo).expanduser()
+    if local.exists():
+        repo = str(local.resolve())
+    records = []
+    with tempfile.TemporaryDirectory(prefix="catalyst-mutations-") as tmp:
+        root = Path(tmp)
+        clone = root/"source"
+        def git(*args, capture=False):
+            return run(["git", *args], clone, timeout, capture=capture)
+        run(["git", "clone", "--no-hardlinks", "--", repo, str(clone)], root, timeout)
+        sha = git("rev-parse", "--verify", "--end-of-options", baseline+"^{commit}", capture=True)
+        git("checkout", "--detach", sha)
+        git("update-ref", "refs/heads/catalyst-search-baseline", sha)
+        variants = []
+        for path in manifest["files"]:
+            git("ls-files", "--error-unmatch", "--", ":(literal)"+path, capture=True)
+            source = clone/path
+            if not source.is_file() or source.is_symlink() or source.resolve() != clone.resolve()/path:
+                raise ValueError("Expected a regular tracked source file: "+path)
+            if source.stat().st_size > 2_000_000:
+                raise ValueError("Source exceeds 2 MB mutation limit: "+path)
+            for variant in generate(path, source.read_bytes(), manifest["rules"]):
+                variants.append(variant)
+                if len(variants) >= manifest["max_candidates"]:
+                    break
+            if len(variants) >= manifest["max_candidates"]:
+                break
+        baseline_report = experiment(str(clone), cfg, sha, None)
+        for i, variant in enumerate(variants, 1):
+            name = f"candidate-{i:03d}"
+            row = {"id": name, "path": variant.path, "rule": variant.rule, "line": variant.line}
+            git("checkout", "--detach", sha)
+            (clone/variant.path).write_bytes(variant.replacement)
+            git("add", "--", ":(literal)"+variant.path)
+            git("-c", "user.name=Catalyst", "-c", "user.email=catalyst@example.invalid",
+                "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
+                "commit", "-m", "Catalyst "+name)
+            candidate = git("rev-parse", "HEAD", capture=True)
+            git("update-ref", "refs/heads/catalyst-search-"+name, candidate)
+            row["commit"] = candidate
+            try:
+                first = experiment(str(clone), cfg, sha, candidate)
+                row["initial"] = assess(first, manifest)
+                row["initial_measurements"] = first
+                row["decision"] = row["initial"]["decision"]
+                if row["decision"] == "promising":
+                    confirm = experiment(str(clone), cfg, sha, candidate)
+                    row["confirmation"] = assess(confirm, manifest)
+                    row["confirmation_measurements"] = confirm
+                    row["decision"] = ("review_required" if row["confirmation"]["decision"] == "promising"
+                                       else "not_reproduced")
+                    if row["decision"] == "review_required":
+                        patch = output/(name+".patch")
+                        git("diff", "--binary", "--no-ext-diff", "--no-textconv",
+                            "--output="+str(patch), sha, candidate, "--")
+                        row["patch"] = patch.name
+            except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
+                row["decision"] = "experiment_failed"
+                row["error"] = str(exc)[-8192:]
+            records.append(row)
+            # Checkpoint each completed candidate, including failures.
+            (output/"progress.json").write_text(json.dumps(records, indent=2, allow_nan=False)+"\n", encoding="utf-8")
+    return {"schema_version": 1, "mode": "mutation_search", "baseline": sha,
+            "baseline_measurements": baseline_report, "manifest": manifest,
+            "candidates": records, "generated": len(records),
+            "review_required": sum(r["decision"] == "review_required" for r in records),
+            "limitations": ["Only marked source sites are transformed.",
+                            "Configured tests do not establish program equivalence.",
+                            "Wall-clock heuristics and repeat trials are not statistical proof.",
+                            "No candidate is merged or pushed; patches require manual review."]}
