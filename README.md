@@ -2,7 +2,7 @@
 
 An experimental, evidence-driven software optimization engine.
 
-Catalyst v0.2.4 builds on isolated Git revision benchmarking with optional process telemetry, Python function profiling, call graphs and evidence-based optimization suggestions. It does not yet modify source code or claim to prove program equivalence.
+Catalyst v0.2.6 builds on isolated Git revision benchmarking with optional process telemetry, Python function profiling, call graphs and evidence-based optimization suggestions. It does not yet modify source code or claim to prove program equivalence.
 
 ## Quick start
 
@@ -44,7 +44,7 @@ A performance signal is descriptive, not statistical proof. Keep conditions stab
 
 **Security:** only run trusted repositories and configurations. Commands execute with your account's privileges; Git worktrees provide filesystem separation, not a security sandbox. No automatic network access restrictions or subprocess-tree containment are promised.
 
-## Profiling (v0.2.4)
+## Profiling (v0.2.6)
 
 ```powershell
 python -m pip install -r requirements-profile.txt
@@ -57,9 +57,9 @@ Add this optional object to an existing experiment configuration:
 {"profiling":{"telemetry":true,"python":true,"interval_seconds":0.05}}
 ```
 
-For native C/C++ applications use telemetry only. Python function timing and process sampling are collected in separate runs after baseline timing. Reports include function-level self/cumulative time, caller/callee relationships, sampled RSS, observed CPU activity, thread distribution, measurement variation and evidence-linked suggestions. These observations are not proof of bottleneck causality. See [v0.2 scope and limitations](docs/v0.2.md).
+Native C/C++ applications can use process telemetry and opt-in WPR sampled CPU capture. See [native Windows setup](docs/windows-profiling.md) for persistent ETL artifacts and configurable WPA CSV attribution. Python function timing and process sampling are collected in separate runs after baseline timing. Reports include function-level self/cumulative time, caller/callee relationships, sampled RSS, observed CPU activity, thread distribution, measurement variation and evidence-linked suggestions. These observations are not proof of bottleneck causality. See [v0.2 scope and limitations](docs/v0.2.md).
 
-**Verification:** Windows CI checkout is blocked by the repository's trailing dot; rename it to Catalyst. Linux CI is configured to continue independently. No verified stable release is claimed yet.
+**Verification:** Windows CI checkout is blocked by the repository's trailing dot; rename it to Catalyst. The v0.2.4 Linux CI matrix passed on Python 3.10 and 3.12. v0.2.6 and live native tracing still require verification; no verified stable release is claimed yet.
 
 ## Roadmap
 
