@@ -31,7 +31,10 @@ from validation.stress import configure_stress, stress_checks
 from validation.regression import configure_regressions, regression_checks
 from validation.policy import configure_policy, validation_gate, timing_gate
 
-VERSION = "0.4.9"
+from git_tools import find_git, doctor
+from provenance import configure_provenance, identity
+
+VERSION = "0.4.10"
 
 def command(value):
     if not isinstance(value, list) or not value or any(
@@ -45,7 +48,7 @@ def load_config(path):
     if not isinstance(cfg, dict):
         raise ValueError("Configuration must be an object")
     unknown = set(cfg) - {"build", "test", "benchmark", "warmups", "samples",
-                          "timeout_seconds", "min_improvement_percent", "profiling", "validation", "memory_checks", "stress_checks", "regression_checks", "acceptance"}
+                          "timeout_seconds", "min_improvement_percent", "profiling", "validation", "memory_checks", "stress_checks", "regression_checks", "acceptance", "provenance"}
     if unknown:
         raise ValueError(f"Unknown configuration keys: {sorted(unknown)}")
     for stage in ("build", "test"):
@@ -101,9 +104,12 @@ def load_config(path):
     configure_stress(cfg.setdefault("stress_checks", []), command)
     configure_regressions(cfg.setdefault("regression_checks", []), command)
     configure_policy(cfg)
+    configure_provenance(cfg)
     return cfg
 
 def run(argv, cwd, timeout, capture=False):
+    if argv and argv[0] == "git":
+        argv = [find_git(), *argv[1:]]
     argv = resolve_argv(argv, cwd)
     start = time.perf_counter_ns()
     # Disk-backed output avoids unbounded RAM consumption from noisy builds.
@@ -160,18 +166,37 @@ def experiment(repo, cfg, baseline, candidate, trace_dir=None):
             path = root / label
             run(["git", "worktree", "add", "--detach", str(path), sha], clone, timeout)
             return path
-        paths, revisions = {}, {}
+        paths, revisions, identities, stages = {}, {}, {}, []
         for label, ref in refs.items():
             sha = run(["git", "rev-parse", "--verify", "--end-of-options",
                        ref + "^{commit}"], clone, timeout, capture=True)
             if len(sha) not in (40, 64) or any(c not in "0123456789abcdef" for c in sha):
                 raise RuntimeError("Unexpected Git commit identifier")
+            identities[label] = identity(clone, sha, ref, cfg.get("provenance", {}).get(label), run, timeout)
             path = checkout(label, sha)
             paths[label], revisions[label] = path, sha
-            print(f"{label}: {sha}", file=sys.stderr)
+        # Resolve both identities before running any stage, so rejections remain attributable.
+        for label, path in paths.items():
             for stage in ("build", "test"):
-                for argv in cfg[stage]:
-                    run(argv, path, timeout)
+                for index, argv in enumerate(cfg[stage]):
+                    row = {"revision": label, "stage": stage, "command_index": index, "command": argv}
+                    try:
+                        run(argv, path, timeout)
+                        row["status"] = "passed"
+                        stages.append(row)
+                    except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
+                        row.update(status="failed", error=str(exc)[-8192:], error_type=type(exc).__name__)
+                        stages.append(row)
+                        validation = {"status": "failed", "passed": False, "cases": []}
+                        return {"schema_version": 6, "catalyst_version": VERSION,
+                                "created_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
+                                "configuration": cfg, "revisions": identities, "stages": stages,
+                                "configured_tests_passed": False, "failure": row,
+                                "validation": validation,
+                                "acceptance": {"validation": validation_gate(cfg,validation,"candidate" in paths),
+                                               "timing": {"status": "skipped"}},
+                                "benchmark_status": "skipped_validation_failed",
+                                "comparison": {"decision": "validation_failed", "reason": stage+"_failed"}}
         validation = validate(cfg.get("validation", []), paths, timeout)
         if validation["status"] != "failed":
             extra = memory_checks(cfg.get("memory_checks", []), revisions, checkout, cfg, run)
@@ -193,9 +218,9 @@ def experiment(repo, cfg, baseline, candidate, trace_dir=None):
         if gate["status"] == "failed":
             validation["status"] = "failed"
             validation["passed"] = False
-            return {"schema_version": 5, "catalyst_version": VERSION,
+            return {"schema_version": 6, "catalyst_version": VERSION,
                     "created_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
-                    "configuration": cfg, "revisions": {label: {"commit": sha} for label, sha in revisions.items()},
+                    "configuration": cfg, "revisions": identities, "stages": stages,
                     "configured_tests_passed": bool(cfg["test"]),
                     "validation": validation, "acceptance": {"validation": gate, "timing": {"status": "skipped"}}, "benchmark_status": "skipped_validation_failed",
                     "comparison": {"decision": "validation_failed"}}
@@ -207,7 +232,7 @@ def experiment(repo, cfg, baseline, candidate, trace_dir=None):
                 elapsed = run(cfg["benchmark"], paths[label], timeout)
                 if i >= cfg["warmups"]:
                     measurements[label].append(elapsed)
-        summaries = {label: {"commit": revisions[label], **summarize(values)}
+        summaries = {label: {**identities[label], **summarize(values)}
                      for label, values in measurements.items()}
         prof = cfg.get("profiling", {})
         host_details = hardware() if prof.get("telemetry") else {}
@@ -223,12 +248,12 @@ def experiment(repo, cfg, baseline, candidate, trace_dir=None):
             summary["profiling"] = measured
             summary["analysis"] = analyze(summary, measured.get("telemetry"), measured.get("python"), measured.get("windows"))
         report = {
-            "schema_version": 5, "catalyst_version": VERSION,
+            "schema_version": 6, "catalyst_version": VERSION,
             "created_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
             "host": {"platform": platform.platform(), "machine": platform.machine(),
                      "processor": platform.processor(), "logical_cpus": os.cpu_count(),
                      "python": platform.python_version(), **host_details},
-            "configuration": cfg, "revisions": summaries,
+            "configuration": cfg, "revisions": summaries, "stages": stages,
             "configured_tests_passed": bool(cfg["test"]),
             "metric": "process_wall_clock_seconds",
             "validation": validation,
@@ -249,22 +274,37 @@ def experiment(repo, cfg, baseline, candidate, trace_dir=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", action="version", version=VERSION)
-    parser.add_argument("--repo", required=True, help="Trusted local Git repo or clone URL")
-    parser.add_argument("--config", required=True, help="Trusted JSON experiment configuration")
+    parser.add_argument("--repo", help="Trusted local Git repo or clone URL")
+    parser.add_argument("--config", help="Trusted JSON experiment configuration")
     parser.add_argument("--baseline", default="HEAD")
     parser.add_argument("--candidate")
-    parser.add_argument("--report", required=True, help="New output JSON path")
+    parser.add_argument("--report", help="New output JSON path")
     parser.add_argument("--text", action="store_true", help="Print concise human-readable report")
     parser.add_argument("--trace-dir", help="New persistent directory for native WPR traces")
     parser.add_argument("--mutations", help="Opt-in JSON mutation manifest")
     parser.add_argument("--patch-dir", help="New directory for mutation results and review patches")
+    parser.add_argument("--git", help="Absolute Git executable path (including portable MinGit)")
+    parser.add_argument("--doctor", action="store_true", help="Check Git availability without running an experiment")
     args = parser.parse_args()
+    if args.git:
+        os.environ["CATALYST_GIT"] = args.git
+    if args.doctor:
+        result = doctor()
+        print(json.dumps(result,indent=2))
+        return 0 if result["git"]["status"] == "ok" else 1
+    if not all((args.repo,args.config,args.report)):
+        parser.error("--repo, --config and --report are required unless using --doctor")
     try:
         report_path = Path(args.report)
         if report_path.exists():
             raise ValueError("Report already exists; choose a new path")
         cfg = load_config(args.config)
+        git_status = doctor()["git"]
+        if git_status["status"] != "ok":
+            raise RuntimeError(git_status["error"])
         if args.mutations:
+            if "candidate" in cfg.get("provenance", {}):
+                raise ValueError("Mutation mode cannot declare upstream identity for generated candidates")
             if not args.patch_dir or args.candidate is not None or args.trace_dir or args.text:
                 raise ValueError("Mutation mode requires --patch-dir and excludes --candidate, --trace-dir and --text")
             manifest = load_manifest(args.mutations)
@@ -274,6 +314,7 @@ def main():
             if args.patch_dir:
                 raise ValueError("--patch-dir requires --mutations")
             report = experiment(args.repo, cfg, args.baseline, args.candidate, args.trace_dir)
+        report["git"] = git_status
         with report_path.open("x", encoding="utf-8") as f:
             json.dump(report, f, indent=2, allow_nan=False)
             f.write("\n")
