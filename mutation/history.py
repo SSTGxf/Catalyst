@@ -28,8 +28,8 @@ def configure_history(manifest):
         if type(h.setdefault("defer_non_improved",False)) is not bool:
             raise ValueError("defer_non_improved must be boolean")
     n=manifest.get("max_experiments")
-    if "max_experiments" in manifest and (type(n) is not int or not 1<=n<=203):
-        raise ValueError("max_experiments must be 1–203")
+    if "max_experiments" in manifest and (type(n) is not int or not 1<=n<=210):
+        raise ValueError("max_experiments must be 1–210")
     t=manifest.get("max_wall_seconds")
     if "max_wall_seconds" in manifest and (type(t) not in (float,int) or not math.isfinite(t) or not 1<=t<=86400):
         raise ValueError("max_wall_seconds must be 1–86400")
@@ -98,13 +98,13 @@ class Ledger:
         return result
     def write(self,key,row):
         # Only compact evidence is stored; reports and patches remain in run directories.
-        obj={k:row[k] for k in ("id","changes","decision","initial","confirmation") if k in row}
+        obj={k:row[k] for k in ("id","changes","decision","initial","confirmation","finalist") if k in row}
         if row["decision"] not in ("review_required","not_improved","not_reproduced","unstable",
                                    "validation_failed","gpu_regression","gpu_correctness_failed",
-                                   "secondary_objective_failed"):
+                                   "secondary_objective_failed","finalist_rejected","baseline_drift"):
             return False
         # Keep cache small and avoid persisting large raw failed-validation reports.
-        for phase in ("initial","confirmation"):
+        for phase in ("initial","confirmation","finalist"):
             if phase in obj:
                 obj[phase]={k:v for k,v in obj[phase].items() if k in
                             ("decision","time_reduction_percent","win_fraction","max_relative_mad","secondary_objectives","history_stable")}
