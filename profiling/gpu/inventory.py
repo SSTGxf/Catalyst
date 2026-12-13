@@ -17,10 +17,11 @@ def linux_cards(root=Path("/sys/class/drm")):
                 return (dev/name).read_text().strip()
             except OSError:
                 return None
+        total=read("mem_info_vram_total")
         rows.append({"adapter":card.name,"pci_address":dev.resolve().name,
                      "vendor_id":read("vendor"),"device_id":read("device"),
                      "driver":(dev/"driver").resolve().name if (dev/"driver").exists() else None,
-                     "vram_total_bytes":int(read("mem_info_vram_total")) if (read("mem_info_vram_total") or "").isdigit() else None})
+                     "vram_total_bytes":int(total) if (total or "").isdigit() else None})
     return rows
 
 def inventory():
