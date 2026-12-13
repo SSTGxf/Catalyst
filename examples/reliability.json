@@ -1,0 +1,45 @@
+{
+  "build": [],
+  "test": [
+    [
+      "{python}",
+      "examples/reliability_workload.py",
+      "output"
+    ]
+  ],
+  "benchmark": [
+    "{python}",
+    "examples/reliability_workload.py",
+    "output"
+  ],
+  "samples": 3,
+  "warmups": 0,
+  "timeout_seconds": 30,
+  "memory_checks": [
+    {
+      "name": "rss-budget",
+      "kind": "rss",
+      "command": [
+        "{python}",
+        "examples/reliability_workload.py",
+        "memory"
+      ],
+      "interval_seconds": 0.03,
+      "min_samples": 5,
+      "max_peak_bytes": 268435456
+    }
+  ],
+  "stress_checks": [
+    {
+      "name": "repeat-output",
+      "kind": "exact",
+      "command": [
+        "{python}",
+        "examples/reliability_workload.py",
+        "output"
+      ],
+      "repetitions": 5,
+      "budget_seconds": 30
+    }
+  ]
+}
