@@ -26,6 +26,9 @@ def main():
     p.add_argument("--strategy",choices=("exhaustive","random","adaptive"),default="exhaustive")
     p.add_argument("--seed",type=int,default=42)
     p.add_argument("--baseline-retries",type=int,choices=(0,1,2),default=0)
+    p.add_argument("--finalists",type=int,choices=range(6),default=0)
+    p.add_argument("--max-baseline-drift-percent",type=float)
+    p.add_argument("--resume-from",help="Previous compatible v0.6.9 patches directory")
     p.add_argument("--history",help="Absolute persistent experiment database path")
     p.add_argument("--environment-key",help="Fingerprint/name covering compiler, driver settings and workload dependencies")
     p.add_argument("--defer-non-improved",action="store_true")
@@ -40,7 +43,7 @@ def main():
         p.error("History requires both --history and --environment-key")
     if args.history and not Path(args.history).is_absolute():
         p.error("History database path must be absolute")
-    if args.max_experiments is not None and not 1<=args.max_experiments<=203:
+    if args.max_experiments is not None and not 1<=args.max_experiments<=210:
         p.error("Invalid experiment budget")
     if args.max_wall_seconds is not None and not 1<=args.max_wall_seconds<=86400:
         p.error("Invalid wall budget")
@@ -88,7 +91,9 @@ def main():
                              "max_regression_percent":5,"max_relative_mad":.1,"min_win_fraction":.8}}}}
     manifest={"files":["native/vulkan/probe.comp"],"rules":["glsl_define"],"max_candidates":args.candidates,"max_changes":args.max_changes,
               "max_relative_mad":.1,"min_win_fraction":.8,"strategy":args.strategy,"seed":args.seed,"domains":constraints["domains"],
-              "exclude_combinations":constraints["exclude_combinations"],"baseline_retries":args.baseline_retries}
+              "exclude_combinations":constraints["exclude_combinations"],"baseline_retries":args.baseline_retries,"finalists":args.finalists}
+    if args.max_baseline_drift_percent is not None:
+        manifest["max_baseline_drift_percent"]=args.max_baseline_drift_percent
     if args.history:
         manifest["history"]={"path":args.history,"environment_key":args.environment_key,
                              "defer_non_improved":args.defer_non_improved}
@@ -104,6 +109,8 @@ def main():
          "--baseline",args.baseline,"--mutations",str(out/"manifest.json"),
          "--patch-dir",str(out/"patches"),"--report",str(out/"results.json")]
     cmd.extend(["--git",git["executable"],"--cmake",cmake["executable"]])
+    if args.resume_from:
+        cmd.extend(["--resume-from",str(Path(args.resume_from).absolute())])
     return subprocess.run(cmd,cwd=repo).returncode
 
 if __name__=="__main__":
