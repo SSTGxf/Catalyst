@@ -2,7 +2,7 @@
 
 An experimental, evidence-driven software optimization engine.
 
-Catalyst v0.6.0 builds on isolated Git revision benchmarking with optional process telemetry, Python function profiling, call graphs and evidence-based optimization suggestions. Opt-in mutation search now generates constrained source variants in disposable clones and exports reviewable patches. GPU objectives now drive bounded GLSL variants with repeated, matched captures and independent confirmation. Optional differential output, numerical, image, memory, repeated-workload and secondary regression gates reject incorrect candidates before timing. It does not claim to prove program equivalence.
+Catalyst v0.6.3 builds on isolated Git revision benchmarking with optional process telemetry, Python function profiling, call graphs and evidence-based optimization suggestions. Opt-in mutation search now generates constrained source variants in disposable clones and exports reviewable patches. GPU objectives now drive bounded GLSL variants with repeated, matched captures and independent confirmation. Optional differential output, numerical, image, memory, repeated-workload and secondary regression gates reject incorrect candidates before timing. It does not claim to prove program equivalence.
 
 ## Quick start
 
@@ -133,6 +133,14 @@ python catalyst.py --repo . --config examples/composition-benchmark.json --mutat
 
 Set `max_changes` (1–4, default 1) in a mutation manifest to compose independently marked changes within or across files. The deterministic planner tests singles before combinations, rejects overlapping edits, retains all existing correctness/confirmation gates and exports one review patch per accepted combination. The native Vulkan runner supports `--max-changes 2` for 15 non-baseline shader configurations. See [v0.6.0 design and Pinyon Shift developer preview](docs/v0.6.md). DirectX and engine-specific frame-time capture are still planned.
 
+## Adaptive search (v0.6.3)
+
+```powershell
+python catalyst.py --repo . --config examples/composition-benchmark.json --mutations examples/adaptive.json --patch-dir adaptive-run --report adaptive-results.json
+```
+
+Choose exhaustive, random or adaptive scheduling. Specify per-site domains and explicit excluded combinations in the mutation manifest; inspect plan.json for the bounded search space. Confirmed optimization evidence prioritizes future trials without bypassing validation. Marked C/C++ integer macros are now tunable, including with MSVC. Portable CMake discovery and GPU distribution diagnostics address reported physical test friction. See [v0.6.3 design and usage](docs/v0.6.3.md).
+
 ## Roadmap
 
 - v0.1 — isolated builds, tests, repeated wall-clock benchmarks and JSON reports
@@ -146,7 +154,8 @@ Set `max_changes` (1–4, default 1) in a mutation manifest to compose independe
 - v0.4.11 — Git invocation-path portability fix (Windows/Linux CI and Muse retest passed)
 - v0.5.0–0.5.4 — GPU inventory, adapter telemetry, Vulkan timestamp producer and dispatch evidence (CI passed; operator-reported RX 5700 XT probe passed)
 - v0.5.5–0.5.9 — warmup-aware GPU analysis, marked shader variants, matched repeated GPU objectives, BioCompute native aggregate bridge, physical experiment runner (physical optimization validation pending)
-- v0.6.0 — bounded multi-change search foundation (fresh verification pending)
-- v0.6.1+ — parameter-space modeling, adaptive search, interaction analysis, hardware-specific tuning and persistent experiment ledger
+- v0.6.0 — bounded multi-change search foundation (CI passed; operator-reported physical RX 5700 XT experiment confirmed six candidates)
+- v0.6.1–0.6.3 — explicit parameter spaces, randomized/adaptive search and toolchain/measurement improvements (verification pending)
+- v0.6.4+ — interaction analysis, hardware-aware constraints, multi-objective search, engine adapters and persistent experiment ledger
 
 No license has been selected yet.
