@@ -297,7 +297,7 @@ def experiment(repo, cfg, baseline, candidate, trace_dir=None):
         if gpu_failures:
             report["warnings"].append("Required GPU evidence is unavailable; do not accept this comparison.")
         if prof.get("gpu"):
-            report["warnings"].append("GPU evidence is collected separately; primary benchmark remains process-wall time.")
+            report["warnings"].append("GPU/frame evidence is collected separately from process-wall samples; the configured objective determines candidate acceptance.")
         if any(s["median_seconds"] < .5 for s in summaries.values()):
             report["warnings"].append("Sub-500 ms process-wall workload: startup and host overhead may dominate; not GPU kernel timing.")
         if any(s.get("upstream",{}).get("verification") == "tree_mismatch" for s in summaries.values()):
