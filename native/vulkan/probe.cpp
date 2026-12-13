@@ -99,10 +99,11 @@ int main(int argc,char** argv) {
                           << ",\"max_shared_memory_bytes\":" << p.limits.maxComputeSharedMemorySize
                           << ",\"max_storage_buffer_range\":" << p.limits.maxStorageBufferRange
                           << ",\"device_local_heap_bytes\":" << localBytes << "}";
-                if(app.apiVersion>=VK_API_VERSION_1_1 && p.apiVersion>=VK_API_VERSION_1_1){
+                auto properties2=reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(vkGetInstanceProcAddr(c.instance,"vkGetPhysicalDeviceProperties2"));
+                if(properties2 && app.apiVersion>=VK_API_VERSION_1_1 && p.apiVersion>=VK_API_VERSION_1_1){
                     VkPhysicalDeviceSubgroupProperties subgroup{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES};
                     VkPhysicalDeviceProperties2 props{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
-                    props.pNext=&subgroup;vkGetPhysicalDeviceProperties2(devices[i],&props);
+                    props.pNext=&subgroup;properties2(devices[i],&props);
                     std::cout << ",\"subgroup_size\":" << subgroup.subgroupSize
                               << ",\"subgroup_compute_supported\":" << ((subgroup.supportedStages&VK_SHADER_STAGE_COMPUTE_BIT)?"true":"false");
                 }
