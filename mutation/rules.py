@@ -10,11 +10,21 @@ class Mutation:
     line: int
     replacement: bytes
 
+@dataclass(frozen=True)
+class Edit:
+    """Half-open line span in the original UTF-8 source, never a shifted offset."""
+    path: str
+    rule: str
+    line: int
+    start: int
+    stop: int
+    replacement_lines: tuple
+
 RULES = ("cpp_unroll", "python_range_sum", "glsl_define")
 CPP = {".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".hh"}
 
-def generate(path, original, rules):
-    """Mutate exactly one marked site per candidate, preserving other bytes."""
+def generate_edits(path, original, rules):
+    """Yield compact, baseline-relative edits at explicitly marked sites."""
     suffix = PurePosixPath(path).suffix.lower()
     try:
         text = original.decode("utf-8")
@@ -33,8 +43,8 @@ def generate(path, original, rules):
                     for value in choices:
                         if value==current:
                             continue
-                        updated="".join(lines[:i+1])+definition[1]+str(value)+definition[4]+"".join(lines[i+2:])
-                        yield Mutation(path,f"glsl_define_{definition[2]}_{value}",i+1,updated.encode("utf-8"))
+                        yield Edit(path,f"glsl_define_{definition[2]}_{value}",i+1,i+1,i+2,
+                                   (definition[1]+str(value)+definition[4],))
         if "cpp_unroll" in rules and suffix in CPP:
             match = re.fullmatch(r"([ \t]*)// catalyst:unroll[ \t]*", line.rstrip("\r\n"))
             if match and re.match(r"\s*for\s*\(", lines[i+1]):
@@ -48,8 +58,7 @@ def generate(path, original, rules):
                         "#endif",
                     ]
                     insert = "".join(indent + s + ending for s in block)
-                    updated = "".join(lines[:i+1]) + insert + "".join(lines[i+1:])
-                    yield Mutation(path, f"cpp_unroll_{count}", i+1, updated.encode("utf-8"))
+                    yield Edit(path,f"cpp_unroll_{count}",i+1,i+1,i+1,(insert,))
         if "python_range_sum" in rules and suffix == ".py":
             # Explicit opt-in contract: built-in sum and range; standard integer n.
             match = re.fullmatch(r"([ \t]*)# catalyst:range-sum[ \t]*", line.rstrip("\r\n"))
@@ -60,8 +69,23 @@ def generate(path, original, rules):
             expr = re.fullmatch(re.escape(indent) + r"return sum\(range\(([A-Za-z_][A-Za-z0-9_]*)\)\)[ \t]*(\r?\n)?", lines[i+1])
             if expr:
                 n = expr[1]
-                updated = "".join(lines[:i+1]) + (
-                    f"{indent}if type({n}) is int and {n} >= 0:{ending}"
-                    f"{indent}    return {n} * ({n} - 1) // 2{ending}"
-                ) + "".join(lines[i+1:])
-                yield Mutation(path, "python_range_sum_formula", i+1, updated.encode("utf-8"))
+                yield Edit(path,"python_range_sum_formula",i+1,i+1,i+1,(
+                    f"{indent}if type({n}) is int and {n} >= 0:{ending}",
+                    f"{indent}    return {n} * ({n} - 1) // 2{ending}",
+                ))
+
+def apply_edits(original, edits):
+    """Apply non-overlapping spans in reverse order to preserve baseline offsets."""
+    lines=original.decode("utf-8").splitlines(keepends=True)
+    previous=len(lines)+1
+    for edit in sorted(edits,key=lambda e:(e.start,e.stop),reverse=True):
+        if not 0<=edit.start<=edit.stop<=len(lines) or edit.stop>previous or edit.start==previous:
+            raise ValueError("Conflicting or invalid source edits")
+        lines[edit.start:edit.stop]=edit.replacement_lines
+        previous=edit.start
+    return "".join(lines).encode("utf-8")
+
+def generate(path, original, rules):
+    """Backwards-compatible single-site mutation API."""
+    for edit in generate_edits(path,original,rules):
+        yield Mutation(path,edit.rule,edit.line,apply_edits(original,[edit]))
