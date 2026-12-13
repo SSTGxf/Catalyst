@@ -18,6 +18,16 @@ def render(report):
             lines.append("  " + reason)
     if report.get("comparison", {}).get("decision"):
         lines.append("Decision: " + report["comparison"]["decision"])
+    for name, revision in report.get("revisions", {}).items():
+        if revision.get("upstream"):
+            upstream = revision["upstream"]
+            lines.append(f"  {name} upstream: {upstream['upstream_commit']} ({upstream['verification']})")
+    for warning in report.get("warnings", []):
+        lines.append("Warning: " + warning)
+    if report.get("failure"):
+        failed = report["failure"]
+        lines.append(f"Failed {failed['stage']} on {failed['revision']} (command {failed['command_index']+1})")
+        lines.append(failed["error"])
     if report.get("benchmark_status") == "skipped_validation_failed":
         lines.append("Benchmark skipped: required validation failed")
         return "\n".join(lines)
