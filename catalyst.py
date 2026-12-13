@@ -36,8 +36,9 @@ from provenance import configure_provenance, identity
 
 from profiling.gpu.config import configure_gpu
 from profiling.gpu.runner import collect_gpu
+from profiling.gpu.objective import collect_objective, apply_wall_guard
 
-VERSION = "0.5.4"
+VERSION = "0.5.9"
 
 def command(value):
     if not isinstance(value, list) or not value or any(
@@ -241,6 +242,10 @@ def experiment(repo, cfg, baseline, candidate, trace_dir=None):
                      for label, values in measurements.items()}
         prof = cfg.get("profiling", {})
         host_details = hardware() if prof.get("telemetry") else {}
+        gpu_cfg = prof.get("gpu", {})
+        gpu_objective = collect_objective(gpu_cfg, paths, timeout) if "objective" in gpu_cfg else None
+        if gpu_objective is not None:
+            apply_wall_guard(gpu_objective, gpu_cfg["objective"], summaries)
         for label, summary in summaries.items():
             measured = {}
             argv = prof.get("command", cfg["benchmark"])
@@ -252,7 +257,11 @@ def experiment(repo, cfg, baseline, candidate, trace_dir=None):
                 measured["windows"] = WindowsProfiler(trace_dir / label, native.get("export")).collect(argv, paths[label], timeout)
             if prof.get("gpu"):
                 # A dedicated pass, never included in primary wall-clock samples.
-                measured["gpu"] = collect_gpu(prof["gpu"], paths[label], timeout)
+                dispatch_result = None
+                if gpu_objective is not None:
+                    captures = gpu_objective["captures"].get(label, [])
+                    dispatch_result = captures[0] if captures else {"status":"error","error":"No completed objective capture"}
+                measured["gpu"] = collect_gpu(gpu_cfg, paths[label], timeout, dispatch_result)
             summary["profiling"] = measured
             summary["analysis"] = analyze(summary, measured.get("telemetry"), measured.get("python"), measured.get("windows"))
         report = {
@@ -271,6 +280,10 @@ def experiment(repo, cfg, baseline, candidate, trace_dir=None):
         gpu_failures = [label for label, s in summaries.items()
                         if s.get("profiling", {}).get("gpu", {}).get("status") == "error"
                         and s["profiling"]["gpu"]["required"]]
+        if gpu_objective is not None:
+            report["gpu_objective"] = gpu_objective
+            if gpu_objective["status"] == "error":
+                gpu_failures = list(summaries)
         report["gpu_profile_status"] = "failed" if gpu_failures else "completed" if prof.get("gpu") else "not_configured"
         report["gpu_profile_failures"] = gpu_failures
         report["warnings"] = []
@@ -291,8 +304,19 @@ def experiment(repo, cfg, baseline, candidate, trace_dir=None):
                 report["comparison"]["decision"] = "timing_policy_failed"
             elif report["comparison"]["signal"] != "faster" and cfg["test"]:
                 report["comparison"]["decision"] = "not_improved"
-        if candidate is not None and gpu_failures:
-            report["comparison"]["decision"] = "gpu_profile_failed"
+        if candidate is not None:
+            if gpu_failures:
+                report["comparison"]["decision"] = "gpu_profile_failed"
+            elif gpu_objective is not None:
+                decision = gpu_objective["decision"]
+                report["comparison"]["objective"] = "gpu_interval_sum"
+                # Wall timing policy, if configured, is an additional constraint.
+                if report["acceptance"]["timing"]["status"] == "failed":
+                    report["comparison"]["decision"] = "timing_policy_failed"
+                elif not cfg["test"]:
+                    report["comparison"]["decision"] = "unvalidated"
+                else:
+                    report["comparison"]["decision"] = "review_required" if decision == "promising" else decision
         return report
 
 def main():
@@ -327,8 +351,8 @@ def main():
         if git_status["status"] != "ok":
             raise RuntimeError(git_status["error"])
         if args.mutations:
-            if cfg.get("profiling", {}).get("gpu"):
-                raise ValueError("GPU profiling is supported in direct experiments only until GPU mutation gates are implemented")
+            if cfg.get("profiling", {}).get("gpu") and not cfg["profiling"]["gpu"].get("objective"):
+                raise ValueError("GPU mutation search requires a configured GPU objective")
             if "candidate" in cfg.get("provenance", {}):
                 raise ValueError("Mutation mode cannot declare upstream identity for generated candidates")
             if not args.patch_dir or args.candidate is not None or args.trace_dir or args.text:
