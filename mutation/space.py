@@ -40,6 +40,9 @@ def configure_search(manifest):
         if not isinstance(constraint,dict) or not 2<=len(constraint)<=4 or any(
             not isinstance(k,str) or not isinstance(v,str) for k,v in constraint.items()):
             raise ValueError("Exclusion must map 2–4 marked sites to rule identifiers")
+    retries=manifest.setdefault("baseline_retries",0)
+    if type(retries) is not int or not 0<=retries<=2:
+        raise ValueError("baseline_retries must be 0–2")
     return manifest
 
 class ParameterSpace:
