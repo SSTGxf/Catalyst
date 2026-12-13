@@ -34,7 +34,7 @@ from validation.policy import configure_policy, validation_gate, timing_gate
 from git_tools import find_git, doctor
 from provenance import configure_provenance, identity
 
-VERSION = "0.4.10"
+VERSION = "0.4.11"
 
 def command(value):
     if not isinstance(value, list) or not value or any(
