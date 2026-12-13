@@ -41,6 +41,22 @@ def configure_search(manifest):
         if not isinstance(constraint,dict) or not 2<=len(constraint)<=4 or any(
             not isinstance(k,str) or not isinstance(v,str) for k,v in constraint.items()):
             raise ValueError("Exclusion must map 2–4 marked sites to rule identifiers")
+    priorities=manifest.setdefault("site_priorities",{})
+    if not isinstance(priorities,dict) or len(priorities)>MAX_EDITS or any(
+        not isinstance(k,str) or ":" not in k or type(v) not in (int,float) or not math.isfinite(v) or not 0<=v<=1
+        for k,v in priorities.items()):
+        raise ValueError("site_priorities must map marked sites to scores in [0,1]")
+    if type(manifest.setdefault("progressive_depth",False)) is not bool:
+        raise ValueError("progressive_depth must be boolean")
+    finalists=manifest.setdefault("finalists",0)
+    if type(finalists) is not int or not 0<=finalists<=5:
+        raise ValueError("finalists must be 0–5")
+    if type(manifest.setdefault("consolidate",False)) is not bool:
+        raise ValueError("consolidate must be boolean")
+    if "max_baseline_drift_percent" in manifest:
+        drift=manifest["max_baseline_drift_percent"]
+        if type(drift) not in (int,float) or not math.isfinite(drift) or not 0<=drift<=100:
+            raise ValueError("Invalid max_baseline_drift_percent")
     retries=manifest.setdefault("baseline_retries",0)
     if type(retries) is not int or not 0<=retries<=2:
         raise ValueError("baseline_retries must be 0–2")
@@ -66,6 +82,8 @@ class ParameterSpace:
             for key,value in constraint.items():
                 if key not in groups or value not in {e.rule for e in groups[key]}:
                     raise ValueError("Unknown site or variant in exclusion: "+key)
+        if set(manifest["site_priorities"])-set(groups):
+            raise ValueError("Unknown marked site in site_priorities")
         self.groups=[g for g in groups.values() if g]
         self.depth=min(manifest.get("max_changes",1),len(self.groups))
         self.exclusions=[set(c.items()) for c in manifest["exclude_combinations"]]
@@ -167,14 +185,22 @@ class Scheduler:
         reason=self.strategy
         score=None
         if self.strategy=="adaptive":
+            eligible=list(range(len(self.pending)))
+            if self.cfg["progressive_depth"]:
+                depth_limit=min(self.space.depth,1+len(self.history)//2)
+                shallow=[i for i in eligible if len(self.pending[i].edits)<=depth_limit]
+                if shallow:
+                    eligible=shallow
+            def hotspot(c):
+                return sum(self.cfg["site_priorities"].get(site_key(e),0) for e in c.edits)/len(c.edits)
             # Begin with a singleton where available. Every third trial is a
             # forced exploration; never let an unmeasured combination inherit a pass.
-            singles=[i for i,c in enumerate(self.pending) if len(c.edits)==1]
+            singles=[i for i in eligible if len(self.pending[i].edits)==1]
             if not self.history and singles and not self.prior_rewards:
-                index=singles[0]
+                index=max(singles,key=lambda i:hotspot(self.pending[i]))
                 reason="initial_single"
             elif len(self.history)%3==2 or not (self.rewards or self.prior_rewards):
-                index=self.rng.randrange(len(self.pending))
+                index=self.rng.choice(eligible)
                 reason="exploration"
             else:
                 def priority(c):
@@ -185,8 +211,8 @@ class Scheduler:
                     historical=self.prior_candidates.get(tuple(sorted(keys)),0)
                     # Credit a confirmed subset of a deeper candidate, without treating it as measured.
                     subset=max((v for k,v in self.confirmed_candidates.items() if len(k)<len(keys) and set(k)<=set(keys)),default=0)
-                    return sum(known)/len(keys)+.05*novelty-.1*sum(k in self.rejected for k in keys)/len(keys)+pair_score/max(1,len(keys)-1)+.15*historical+.15*subset
-                index=max(range(len(self.pending)),key=lambda i:priority(self.pending[i]))
+                    return sum(known)/len(keys)+.05*novelty-.1*sum(k in self.rejected for k in keys)/len(keys)+pair_score/max(1,len(keys)-1)+.15*historical+.15*subset+.10*hotspot(c)
+                index=max(eligible,key=lambda i:priority(self.pending[i]))
                 score=priority(self.pending[index])
                 reason="evidence_priority"
         else:
