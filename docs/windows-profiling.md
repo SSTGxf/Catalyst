@@ -37,7 +37,7 @@ Catalyst uses a unique WPR instance name and attempts cancellation on failures a
 
 ## Verification
 
-Cross-platform tests cover CSV attribution, malformed data, and mocked native capture/cleanup. They do not prove live ETW capture or real WPA export. Verify on a Windows machine with WPR/WPA installed and a known hotspot workload. The repository trailing dot currently prevents GitHub-hosted Windows checkout.
+Cross-platform tests cover CSV attribution, malformed data, and mocked native capture/cleanup. They do not prove live ETW capture or real WPA export. Verify on a Windows machine with WPR/WPA installed and a known hotspot workload. The repository has been renamed to resolve the previous Windows checkout issue; fresh CI verification is required.
 
 References:
 - https://learn.microsoft.com/en-us/windows-hardware/test/wpt/wpr-command-line-options
