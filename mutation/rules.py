@@ -20,7 +20,7 @@ class Edit:
     stop: int
     replacement_lines: tuple
 
-RULES = ("cpp_unroll", "python_range_sum", "glsl_define")
+RULES = ("cpp_unroll", "python_range_sum", "glsl_define", "cpp_define")
 CPP = {".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".hh"}
 
 def generate_edits(path, original, rules):
@@ -33,7 +33,9 @@ def generate_edits(path, original, rules):
     lines = text.splitlines(keepends=True)
     for i, line in enumerate(lines[:-1]):
         ending = "\r\n" if line.endswith("\r\n") else "\n"
-        if "glsl_define" in rules and suffix in {".comp",".glsl",".vert",".frag"}:
+        define_rule=("glsl_define" if suffix in {".comp",".glsl",".vert",".frag"} else
+                     "cpp_define" if suffix in CPP else None)
+        if define_rule and define_rule in rules:
             mark=re.fullmatch(r"[ \t]*// catalyst:define ([0-9]+(?: [0-9]+){1,15})[ \t]*",line.rstrip("\r\n"))
             definition=re.fullmatch(r"([ \t]*#define[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]+)([0-9]+)([ \t]*(?:\r?\n)?)",lines[i+1])
             if mark and definition:
@@ -43,7 +45,7 @@ def generate_edits(path, original, rules):
                     for value in choices:
                         if value==current:
                             continue
-                        yield Edit(path,f"glsl_define_{definition[2]}_{value}",i+1,i+1,i+2,
+                        yield Edit(path,f"{define_rule}_{definition[2]}_{value}",i+1,i+1,i+2,
                                    (definition[1]+str(value)+definition[4],))
         if "cpp_unroll" in rules and suffix in CPP:
             match = re.fullmatch(r"([ \t]*)// catalyst:unroll[ \t]*", line.rstrip("\r\n"))
