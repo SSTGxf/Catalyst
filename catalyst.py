@@ -310,6 +310,9 @@ def experiment(repo, cfg, baseline, candidate, trace_dir=None):
             elif gpu_objective is not None:
                 decision = gpu_objective["decision"]
                 report["comparison"]["objective"] = "biocompute_kernel_interval_sum" if gpu_objective["source"]=="biocompute" else "gpu_interval_sum"
+                report["comparison"]["metric"] = "process_wall_clock_seconds"
+                report["comparison"]["gpu_time_reduction_percent"] = gpu_objective.get("time_reduction_percent")
+                report["comparison"]["gpu_speedup_ratio"] = gpu_objective.get("speedup_ratio")
                 # Wall timing policy, if configured, is an additional constraint.
                 if report["acceptance"]["timing"]["status"] == "failed":
                     report["comparison"]["decision"] = "timing_policy_failed"
