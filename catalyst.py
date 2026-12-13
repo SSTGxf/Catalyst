@@ -28,7 +28,10 @@ from validation.memory.config import configure_memory
 from validation.memory.runner import memory_checks
 from validation.stress import configure_stress, stress_checks
 
-VERSION = "0.4.5"
+from validation.regression import configure_regressions, regression_checks
+from validation.policy import configure_policy, validation_gate, timing_gate
+
+VERSION = "0.4.9"
 
 def command(value):
     if not isinstance(value, list) or not value or any(
@@ -42,7 +45,7 @@ def load_config(path):
     if not isinstance(cfg, dict):
         raise ValueError("Configuration must be an object")
     unknown = set(cfg) - {"build", "test", "benchmark", "warmups", "samples",
-                          "timeout_seconds", "min_improvement_percent", "profiling", "validation", "memory_checks", "stress_checks"}
+                          "timeout_seconds", "min_improvement_percent", "profiling", "validation", "memory_checks", "stress_checks", "regression_checks", "acceptance"}
     if unknown:
         raise ValueError(f"Unknown configuration keys: {sorted(unknown)}")
     for stage in ("build", "test"):
@@ -96,6 +99,8 @@ def load_config(path):
     configure(cfg.setdefault("validation", []), command)
     configure_memory(cfg.setdefault("memory_checks", []), command)
     configure_stress(cfg.setdefault("stress_checks", []), command)
+    configure_regressions(cfg.setdefault("regression_checks", []), command)
+    configure_policy(cfg)
     return cfg
 
 def run(argv, cwd, timeout, capture=False):
@@ -172,6 +177,8 @@ def experiment(repo, cfg, baseline, candidate, trace_dir=None):
             extra = memory_checks(cfg.get("memory_checks", []), revisions, checkout, cfg, run)
             if not any(row["status"] in ("error", "failed") for row in extra):
                 extra.extend(stress_checks(cfg.get("stress_checks", []), revisions, checkout, cfg, run))
+            if not any(row["status"] in ("error", "failed") for row in extra):
+                extra.extend(regression_checks(cfg.get("regression_checks", []), revisions, checkout, cfg, run))
             if extra:
                 validation["cases"].extend(extra)
                 failed = any(row["status"] in ("error", "failed") for row in extra)
@@ -182,12 +189,15 @@ def experiment(repo, cfg, baseline, candidate, trace_dir=None):
                     "Memory checks cover configured user-mode workloads only; positive controls do not prove instrumentation coverage.",
                     "Sampled RSS may miss short peaks and double-count shared pages; growth is not proof of a leak.",
                     "Stress output comparisons cover repeated configured inputs, not all possible executions."])
-        if validation["status"] == "failed":
-            return {"schema_version": 4, "catalyst_version": VERSION,
+        gate = validation_gate(cfg, validation, "candidate" in paths)
+        if gate["status"] == "failed":
+            validation["status"] = "failed"
+            validation["passed"] = False
+            return {"schema_version": 5, "catalyst_version": VERSION,
                     "created_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
                     "configuration": cfg, "revisions": {label: {"commit": sha} for label, sha in revisions.items()},
                     "configured_tests_passed": bool(cfg["test"]),
-                    "validation": validation, "benchmark_status": "skipped_validation_failed",
+                    "validation": validation, "acceptance": {"validation": gate, "timing": {"status": "skipped"}}, "benchmark_status": "skipped_validation_failed",
                     "comparison": {"decision": "validation_failed"}}
         measurements = {label: [] for label in refs}
         labels = list(refs)
@@ -213,7 +223,7 @@ def experiment(repo, cfg, baseline, candidate, trace_dir=None):
             summary["profiling"] = measured
             summary["analysis"] = analyze(summary, measured.get("telemetry"), measured.get("python"), measured.get("windows"))
         report = {
-            "schema_version": 4, "catalyst_version": VERSION,
+            "schema_version": 5, "catalyst_version": VERSION,
             "created_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
             "host": {"platform": platform.platform(), "machine": platform.machine(),
                      "processor": platform.processor(), "logical_cpus": os.cpu_count(),
@@ -222,11 +232,18 @@ def experiment(repo, cfg, baseline, candidate, trace_dir=None):
             "configured_tests_passed": bool(cfg["test"]),
             "metric": "process_wall_clock_seconds",
             "validation": validation,
+            "acceptance": {"validation": gate, "timing": {"status": "baseline_only"}},
             "benchmark_status": "completed",
         }
         if candidate is not None:
             report["comparison"] = compare(summaries["baseline"], summaries["candidate"],
                                           cfg["min_improvement_percent"], bool(cfg["test"]))
+            timing = timing_gate(report, cfg.get("acceptance", {}))
+            report["acceptance"]["timing"] = timing
+            if timing["status"] == "failed":
+                report["comparison"]["decision"] = "timing_policy_failed"
+            elif report["comparison"]["signal"] != "faster" and cfg["test"]:
+                report["comparison"]["decision"] = "not_improved"
         return report
 
 def main():
