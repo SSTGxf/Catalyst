@@ -73,8 +73,11 @@ class IntegrationTests(unittest.TestCase):
 
     def test_failed_correctness_gate(self):
         self.cfg["test"] = [["{python}", "-c", "raise SystemExit(1)"]]
-        with self.assertRaises(RuntimeError):
-            catalyst.experiment(str(self.repo), self.cfg, "HEAD", None)
+        report = catalyst.experiment(str(self.repo), self.cfg, "HEAD", None)
+        self.assertEqual(report["failure"]["stage"], "test")
+        self.assertEqual(report["failure"]["revision"], "baseline")
+        self.assertFalse(report["configured_tests_passed"])
+        self.assertEqual(report["benchmark_status"], "skipped_validation_failed")
 
 if __name__ == "__main__":
     unittest.main()
