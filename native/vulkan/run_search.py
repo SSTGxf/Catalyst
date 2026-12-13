@@ -6,6 +6,11 @@ from pathlib import Path
 import subprocess
 import sys
 
+ROOT=Path(__file__).resolve().parents[2]
+sys.path.insert(0,str(ROOT))
+from toolchain import cmake_doctor
+from git_tools import doctor as git_doctor
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--probe",required=True,help="Previously built native probe executable")
@@ -15,6 +20,11 @@ def main():
     p.add_argument("--max-changes",type=int,choices=(1,2),default=1)
     p.add_argument("--candidates",type=int,help="Candidate cap (default: all 6 singles or all 15 single/combined variants)")
     p.add_argument("--captures",type=int,default=5)
+    p.add_argument("--warmup-dispatches",type=int,default=4)
+    p.add_argument("--measured-dispatches",type=int,default=20)
+    p.add_argument("--strategy",choices=("exhaustive","random","adaptive"),default="exhaustive")
+    p.add_argument("--seed",type=int,default=42)
+    p.add_argument("--cmake",help="Absolute CMake executable path")
     p.add_argument("--layout",choices=("single","multi"),default="multi" if os.name=="nt" else "single")
     p.add_argument("--git",help="Optional absolute portable Git executable")
     args=p.parse_args()
@@ -23,7 +33,18 @@ def main():
         args.candidates=limit
     if not 1<=args.candidates<=limit or not 3<=args.captures<=20:
         p.error(f"Candidates must be 1–{limit} and captures 3–20")
-    repo=Path(__file__).resolve().parents[2]
+    if not 0<=args.warmup_dispatches<=500 or not 8<=args.measured_dispatches<=500 or not 0<=args.seed<2**32:
+        p.error("Invalid warmup, measured dispatch count or seed")
+    if args.git:
+        os.environ["CATALYST_GIT"]=args.git
+    if args.cmake:
+        os.environ["CATALYST_CMAKE"]=args.cmake
+    git=git_doctor()["git"]
+    cmake=cmake_doctor()
+    for status in (git,cmake):
+        if status["status"]!="ok":
+            p.error(status["error"])
+    repo=ROOT
     probe=Path(args.probe).absolute()
     devices=json.loads(subprocess.check_output([str(probe),"--list"],text=True,timeout=30))["devices"]
     device=next((d for d in devices if d["index"]==args.adapter),None)
@@ -34,26 +55,25 @@ def main():
     exe="gpu-build/"+("Release/" if args.layout=="multi" else "")+"catalyst_vk_probe"+(".exe" if os.name=="nt" else "")
     shader="gpu-build/probe.spv"
     adapter=str(args.adapter)
-    config={"build":[["cmake","-S","native/vulkan","-B","gpu-build","-DCMAKE_BUILD_TYPE=Release"],
-                     ["cmake","--build","gpu-build","--config","Release"]],
+    config={"build":[[cmake["executable"],"-S","native/vulkan","-B","gpu-build","-DCMAKE_BUILD_TYPE=Release"],
+                     [cmake["executable"],"--build","gpu-build","--config","Release"]],
             "test":[["{python}","native/vulkan/check_probe.py",exe,shader,adapter]],
             "benchmark":[exe,shader,adapter,"16","wall-probe.json"],
             "samples":5,"warmups":1,"timeout_seconds":180,"min_improvement_percent":5,
             "profiling":{"gpu":{"inventory":False,"required":True,
-                "dispatch":{"command":[exe,shader,adapter,"24","{gpu_trace}"],"expected_device":device["name"],
-                            "min_dispatches":20,"warmups_per_group":4,
+                "dispatch":{"command":[exe,shader,adapter,str(args.warmup_dispatches+args.measured_dispatches),"{gpu_trace}"],"expected_device":device["name"],
+                            "min_dispatches":args.measured_dispatches,"warmups_per_group":args.warmup_dispatches,
                             **{"expected_"+k:device[k] for k in ("vendor_id","device_id","driver_version","api_version")}},
                 "objective":{"captures":args.captures,"min_improvement_percent":5,
                              "max_regression_percent":5,"max_relative_mad":.1,"min_win_fraction":.8}}}}
     manifest={"files":["native/vulkan/probe.comp"],"rules":["glsl_define"],"max_candidates":args.candidates,"max_changes":args.max_changes,
-              "max_relative_mad":.1,"min_win_fraction":.8}
+              "max_relative_mad":.1,"min_win_fraction":.8,"strategy":args.strategy,"seed":args.seed}
     for name,data in (("config.json",config),("manifest.json",manifest),("selected-device.json",device)):
         (out/name).write_text(json.dumps(data,indent=2)+"\n",encoding="utf-8")
     cmd=[sys.executable,str(repo/"catalyst.py"),"--repo",str(repo),"--config",str(out/"config.json"),
          "--baseline",args.baseline,"--mutations",str(out/"manifest.json"),
          "--patch-dir",str(out/"patches"),"--report",str(out/"results.json")]
-    if args.git:
-        cmd.extend(["--git",args.git])
+    cmd.extend(["--git",git["executable"],"--cmake",cmake["executable"]])
     return subprocess.run(cmd,cwd=repo).returncode
 
 if __name__=="__main__":
