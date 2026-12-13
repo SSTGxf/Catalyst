@@ -1,6 +1,16 @@
 """Compact human-readable rendering of an experiment report."""
 def render(report):
     lines = ["CATALYST " + report["catalyst_version"]]
+    validation = report.get("validation", {})
+    if validation:
+        lines.append("Validation: " + validation["status"])
+        for case in validation["cases"]:
+            lines.append(f"  {case['name']} ({case['kind']}): {case['status']}")
+            if "error" in case:
+                lines.append("    " + case["error"])
+    if report.get("benchmark_status") == "skipped_validation_failed":
+        lines.append("Benchmark skipped: required validation failed")
+        return "\n".join(lines)
     for name, revision in report["revisions"].items():
         lines.append(f"{name}: {revision['commit']} median={revision['median_seconds']:.6f}s")
         p = revision.get("profiling", {})
