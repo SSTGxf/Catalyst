@@ -10,6 +10,12 @@ def render(report):
             lines.append(f"  sampled peak RSS sum: {telemetry['peak_sampled_rss_sum_bytes']} bytes")
         for row in p.get("python", {}).get("functions", [])[:5]:
             lines.append(f"  {row['self_share']:.1%} self: {row['function']} ({row['file']}:{row['line']})")
+        native = p.get("windows")
+        if native:
+            lines.append(f"  native WPR: {native['status']} ({native['trace']})")
+            for row in native.get("attribution", {}).get("functions", [])[:5]:
+                if row["share"] is not None:
+                    lines.append(f"  {row['share']:.1%} sampled: {row['module']}!{row['function']} (symbols unverified)")
         for finding in revision.get("analysis", {}).get("findings", []):
             lines.append(f"  [{finding['priority']}] {finding['category']}: {finding['recommendation']}")
     return "\n".join(lines)
