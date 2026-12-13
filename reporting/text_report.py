@@ -8,6 +8,16 @@ def render(report):
             lines.append(f"  {case['name']} ({case['kind']}): {case['status']}")
             if "error" in case:
                 lines.append("    " + case["error"])
+    gate = report.get("acceptance", {})
+    if gate:
+        lines.append("Acceptance validation: " + gate["validation"]["status"])
+        for row in gate["validation"]["failures"]:
+            lines.append(f"  {row['group']}/{row['name']}: {row['status']}")
+        lines.append("Acceptance timing: " + gate["timing"]["status"])
+        for reason in gate["timing"].get("reasons", []):
+            lines.append("  " + reason)
+    if report.get("comparison", {}).get("decision"):
+        lines.append("Decision: " + report["comparison"]["decision"])
     if report.get("benchmark_status") == "skipped_validation_failed":
         lines.append("Benchmark skipped: required validation failed")
         return "\n".join(lines)
