@@ -8,11 +8,12 @@ import statistics
 import subprocess
 import tempfile
 
-from .rules import generate, RULES
+from .rules import RULES
+from .composition import configure_composition, enumerate_candidates, MAX_SOURCE_BYTES
 
 def load_manifest(path):
     data = json.loads(Path(path).read_text(encoding="utf-8"))
-    if not isinstance(data, dict) or set(data) - {"files", "rules", "max_candidates", "max_relative_mad", "min_win_fraction"}:
+    if not isinstance(data, dict) or set(data) - {"files", "rules", "max_candidates", "max_relative_mad", "min_win_fraction", "max_changes"}:
         raise ValueError("Invalid mutation manifest")
     files = data.get("files")
     if not isinstance(files, list) or not files or len(files) > 100 or any(
@@ -32,6 +33,7 @@ def load_manifest(path):
         v = data.setdefault(key, default)
         if type(v) not in (int, float) or not math.isfinite(v) or not low <= v <= high:
             raise ValueError(f"Invalid {key}")
+    configure_composition(data)
     return data
 
 def assess(report, manifest):
@@ -74,6 +76,7 @@ def assess(report, manifest):
             "time_reduction_percent": report["comparison"]["time_reduction_percent"]}
 
 def search(repo, cfg, baseline, manifest, output, run, experiment):
+    depth=configure_composition(manifest)
     gpu=cfg.get("profiling", {}).get("gpu")
     if gpu and not gpu.get("objective"):
         raise ValueError("GPU mutation search requires an explicit GPU objective")
@@ -102,7 +105,8 @@ def search(repo, cfg, baseline, manifest, output, run, experiment):
         sha = git("rev-parse", "--verify", "--end-of-options", baseline+"^{commit}", capture=True)
         git("checkout", "--detach", sha)
         git("update-ref", "refs/heads/catalyst-search-baseline", sha)
-        variants = []
+        sources = {}
+        source_bytes=0
         for path in manifest["files"]:
             git("ls-files", "--error-unmatch", "--", ":(literal)"+path, capture=True)
             source = clone/path
@@ -110,14 +114,14 @@ def search(repo, cfg, baseline, manifest, output, run, experiment):
                 raise ValueError("Expected a regular tracked source file: "+path)
             if source.stat().st_size > 2_000_000:
                 raise ValueError("Source exceeds 2 MB mutation limit: "+path)
-            for variant in generate(path, source.read_bytes(), manifest["rules"]):
-                if variant.rule.startswith("glsl_define_") and not gpu:
-                    raise ValueError("Shader mutations require GPU objective and correctness tests")
-                variants.append(variant)
-                if len(variants) >= manifest["max_candidates"]:
-                    break
-            if len(variants) >= manifest["max_candidates"]:
-                break
+            data=source.read_bytes()
+            source_bytes+=len(data)
+            if source_bytes>MAX_SOURCE_BYTES:
+                raise ValueError("Mutation source allowlist exceeds 64 MiB")
+            sources[path]=data
+        variants=list(enumerate_candidates(sources,manifest["rules"],manifest["max_candidates"],depth))
+        if not gpu and any(e.rule.startswith("glsl_define_") for v in variants for e in v.edits):
+            raise ValueError("Shader mutations require GPU objective and correctness tests")
         baseline_report = experiment(str(clone), cfg, sha, None)
         if (baseline_report.get("validation", {}).get("status") == "failed"
             or baseline_report.get("gpu_profile_status") == "failed"
@@ -126,10 +130,13 @@ def search(repo, cfg, baseline, manifest, output, run, experiment):
             raise RuntimeError("Baseline validation or GPU stability failed; see baseline-failure.json")
         for i, variant in enumerate(variants, 1):
             name = f"candidate-{i:03d}"
-            row = {"id": name, "path": variant.path, "rule": variant.rule, "line": variant.line}
+            first_edit=variant.edits[0]
+            row={"id":name,"path":first_edit.path,"rule":first_edit.rule if len(variant.edits)==1 else "combined",
+                 "line":first_edit.line,"changes":variant.describe(),"change_count":len(variant.edits)}
             git("checkout", "--detach", sha)
-            (clone/variant.path).write_bytes(variant.replacement)
-            git("add", "--", ":(literal)"+variant.path)
+            for path,data in variant.materialize(sources).items():
+                (clone/path).write_bytes(data)
+                git("add", "--", ":(literal)"+path)
             git("-c", "user.name=Catalyst", "-c", "user.email=catalyst@example.invalid",
                 "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
                 "commit", "-m", "Catalyst "+name)
@@ -164,14 +171,16 @@ def search(repo, cfg, baseline, manifest, output, run, experiment):
             checkpoint.write_text(json.dumps(records, indent=2, allow_nan=False)+"\n", encoding="utf-8")
             checkpoint.replace(output/"progress.json")
     ranked=sorted(
-        [{"id":r["id"],"rule":r["rule"],"patch":r["patch"],"patch_sha256":r["patch_sha256"],
+        [{"id":r["id"],"rule":r["rule"],"changes":r["changes"],"change_count":r["change_count"],"patch":r["patch"],"patch_sha256":r["patch_sha256"],
           "conservative_reduction_percent":min(r["initial"]["time_reduction_percent"],
                                                r["confirmation"]["time_reduction_percent"])}
          for r in records if r["decision"]=="review_required"],
         key=lambda r:(-r["conservative_reduction_percent"],r["id"]))
-    return {"schema_version": 1, "mode": "mutation_search", "baseline": sha,
+    return {"schema_version": 2, "mode": "mutation_search", "baseline": sha,
             "baseline_measurements": baseline_report, "manifest": manifest,
             "candidates": records, "generated": len(records),
+            "composition": {"max_changes":depth,"strategy":"singles_then_increasing_depth",
+                            "combined_candidates":sum(r["change_count"]>1 for r in records)},
             "ranked_review_candidates":ranked,
             "review_required": sum(r["decision"] == "review_required" for r in records),
             "objective": ("biocompute_kernel_interval_sum" if "biocompute" in gpu else "gpu_interval_sum") if gpu else "process_wall_clock_seconds",
