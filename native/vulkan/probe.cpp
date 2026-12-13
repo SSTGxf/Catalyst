@@ -108,7 +108,13 @@ int main(int argc,char** argv) {
         VkDeviceCreateInfo di{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};di.queueCreateInfoCount=1;di.pQueueCreateInfos=&qi;
         check(vkCreateDevice(dev,&di,nullptr,&c.device),"vkCreateDevice");
         VkQueue queue{};vkGetDeviceQueue(c.device,family,0,&queue);
-        constexpr uint32_t groups=1024, elements=groups*64;
+        constexpr uint32_t elements=65536;
+        constexpr uint32_t local=CATALYST_LOCAL_SIZE, items=CATALYST_ITEMS_PER_THREAD;
+        static_assert(local>0 && items>0 && elements%(local*items)==0,"Invalid launch geometry");
+        constexpr uint32_t groups=elements/(local*items);
+        VkPhysicalDeviceProperties limits{};vkGetPhysicalDeviceProperties(dev,&limits);
+        if(local>limits.limits.maxComputeWorkGroupSize[0] || local>limits.limits.maxComputeWorkGroupInvocations ||
+           groups>limits.limits.maxComputeWorkGroupCount[0]) throw std::runtime_error("Probe workgroup exceeds device limits");
         constexpr VkDeviceSize bytes=elements*sizeof(uint32_t);
         VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};bi.size=bytes;
         bi.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;bi.sharingMode=VK_SHARING_MODE_EXCLUSIVE;
@@ -193,7 +199,7 @@ int main(int argc,char** argv) {
             if(!correct) throw std::runtime_error("Compute result mismatch");
             if(i) events << ',';
             events << "{\"sequence\":" << i << ",\"name\":\"probe_compute\",\"groups\":[" << groups
-                   << ",1,1],\"start_tick\":" << r.start << ",\"end_tick\":" << r.end
+                   << ",1,1],\"work_items\":" << elements << ",\"start_tick\":" << r.start << ",\"end_tick\":" << r.end
                    << ",\"available\":true,\"interval_upper_bound_ns\":" << std::setprecision(17) << bound << "}";
         }
         std::ofstream output(argv[4],std::ios::binary);
