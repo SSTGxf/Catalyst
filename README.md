@@ -2,7 +2,7 @@
 
 An experimental, evidence-driven software optimization engine.
 
-Catalyst v0.6.3 builds on isolated Git revision benchmarking with optional process telemetry, Python function profiling, call graphs and evidence-based optimization suggestions. Opt-in mutation search now generates constrained source variants in disposable clones and exports reviewable patches. GPU objectives now drive bounded GLSL variants with repeated, matched captures and independent confirmation. Optional differential output, numerical, image, memory, repeated-workload and secondary regression gates reject incorrect candidates before timing. It does not claim to prove program equivalence.
+Catalyst v0.6.5 builds on isolated Git revision benchmarking with optional process telemetry, Python function profiling, call graphs and evidence-based optimization suggestions. Opt-in mutation search now generates constrained source variants in disposable clones and exports reviewable patches. GPU objectives now drive bounded GLSL variants with repeated, matched captures and independent confirmation. Optional differential output, numerical, image, memory, repeated-workload and secondary regression gates reject incorrect candidates before timing. It does not claim to prove program equivalence.
 
 ## Quick start
 
@@ -141,6 +141,18 @@ python catalyst.py --repo . --config examples/composition-benchmark.json --mutat
 
 Choose exhaustive, random or adaptive scheduling. Specify per-site domains and explicit excluded combinations in the mutation manifest; inspect plan.json for the bounded search space. Confirmed optimization evidence prioritizes future trials without bypassing validation. Marked C/C++ integer macros are now tunable, including with MSVC. Portable CMake discovery and GPU distribution diagnostics address reported physical test friction. See [v0.6.3 design and usage](docs/v0.6.3.md).
 
+## Hardware-aware optimization and game-engine frame objectives (v0.6.5)
+
+```powershell
+cmake -S native/vulkan -B gpu-build
+cmake --build gpu-build --config Release
+cmake -S native/directx -B dx-build
+cmake --build dx-build --config Release
+python tools/hardware_report.py --vulkan-probe gpu-build/Release/catalyst_vk_probe.exe --dxgi-probe dx-build/Release/catalyst_dxgi_probe.exe
+```
+
+The native Vulkan probe discovers actual limits and automatically filters incompatible probe variants without a GPU-model allowlist. DXGI feature-level discovery is available independently on Windows; NVIDIA telemetry is read-only. Confirmed pair interactions inform adaptive selection. PresentMon v1-format frame objectives support mean, P95/P99 and worst-one-percent mean present intervals with independent confirmation; the editable Pinyon Shift template requires a real deterministic engine benchmark. See [v0.6.5 design and testing](docs/v0.6.5.md). Live physical verification remains outstanding.
+
 ## Roadmap
 
 - v0.1 — isolated builds, tests, repeated wall-clock benchmarks and JSON reports
@@ -155,7 +167,8 @@ Choose exhaustive, random or adaptive scheduling. Specify per-site domains and e
 - v0.5.0–0.5.4 — GPU inventory, adapter telemetry, Vulkan timestamp producer and dispatch evidence (CI passed; operator-reported RX 5700 XT probe passed)
 - v0.5.5–0.5.9 — warmup-aware GPU analysis, marked shader variants, matched repeated GPU objectives, BioCompute native aggregate bridge, physical experiment runner (physical optimization validation pending)
 - v0.6.0 — bounded multi-change search foundation (CI passed; operator-reported physical RX 5700 XT experiment confirmed six candidates)
-- v0.6.1–0.6.3 — explicit parameter spaces, randomized/adaptive search and toolchain/measurement improvements (verification pending)
-- v0.6.4+ — interaction analysis, hardware-aware constraints, multi-objective search, engine adapters and persistent experiment ledger
+- v0.6.1–0.6.3 — explicit parameter spaces, randomized/adaptive search and toolchain/measurement improvements (CI passed)
+- v0.6.4–0.6.5 — confirmed interaction analysis, cross-vendor discovery, probe capability constraints, NVIDIA telemetry and frame-time objective (verification pending)
+- v0.6.6+ — multi-objective search, wider hardware-aware planning, production engine validation and persistent experiment ledger
 
 No license has been selected yet.
