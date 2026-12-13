@@ -30,7 +30,7 @@ def configure_gpu(cfg, command):
             raise ValueError("Invalid GPU min_samples")
     if "dispatch" in cfg:
         d=cfg["dispatch"]
-        if not isinstance(d,dict) or set(d)-{"command","expected_device","min_dispatches","warmups_per_group"}:
+        if not isinstance(d,dict) or set(d)-{"command","expected_device","min_dispatches","warmups_per_group","expected_vendor_id","expected_device_id","expected_driver_version","expected_api_version"}:
             raise ValueError("Invalid Vulkan dispatch configuration")
         command(d.get("command"))
         if not any("{gpu_trace}" in a for a in d["command"]):
@@ -51,7 +51,7 @@ def configure_gpu(cfg, command):
             raise ValueError("Invalid GPU warmup count")
     if "biocompute" in cfg:
         b=cfg["biocompute"]
-        if not isinstance(b,dict) or set(b)-{"command","expected_device","expected_steps","expected_tokens","options"}:
+        if not isinstance(b,dict) or set(b)-{"command","expected_device","expected_steps","expected_tokens","options","expected_vendor_id","expected_device_id","expected_driver_version","expected_api_version"}:
             raise ValueError("Invalid BioCompute profiler configuration")
         command(b["command"])
         if not isinstance(b.get("expected_device"),str) or not b["expected_device"]:
@@ -64,4 +64,9 @@ def configure_gpu(cfg, command):
         options=b.setdefault("options",{})
         if not isinstance(options,dict) or set(options)-{"fast_path","v22","deep_v22","fused_qkv","optimized","pooled","recompute"} or any(type(v) is not int or v not in (0,1) for v in options.values()):
             raise ValueError("BioCompute options must be supported binary feature switches")
+    for collector in ("dispatch","biocompute"):
+        if collector in cfg:
+            for key in ("expected_vendor_id","expected_device_id","expected_driver_version","expected_api_version"):
+                if key in cfg[collector] and (type(cfg[collector][key]) is not int or not 0<=cfg[collector][key]<=2**32-1):
+                    raise ValueError("Invalid GPU identity field "+key)
     return cfg
