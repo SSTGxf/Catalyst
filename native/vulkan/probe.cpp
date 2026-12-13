@@ -70,6 +70,10 @@ int main(int argc,char** argv) {
         if(!list && argc!=5) throw std::runtime_error("Usage: catalyst_vk_probe --list OR shader.spv adapter_index repetitions trace.json");
         Context c;
         VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO}; app.apiVersion=VK_API_VERSION_1_0;
+        auto enumerateVersion=reinterpret_cast<PFN_vkEnumerateInstanceVersion>(vkGetInstanceProcAddr(VK_NULL_HANDLE,"vkEnumerateInstanceVersion"));
+        uint32_t loaderVersion=VK_API_VERSION_1_0;
+        if(enumerateVersion && enumerateVersion(&loaderVersion)==VK_SUCCESS && loaderVersion>=VK_API_VERSION_1_1)
+            app.apiVersion=VK_API_VERSION_1_1;
         VkInstanceCreateInfo ici{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO}; ici.pApplicationInfo=&app;
         check(vkCreateInstance(&ici,nullptr,&c.instance),"vkCreateInstance");
         uint32_t count=0; check(vkEnumeratePhysicalDevices(c.instance,&count,nullptr),"enumerate devices");
@@ -84,11 +88,29 @@ int main(int argc,char** argv) {
                 std::cout << "{\"index\":" << i << ",\"name\":" << quote(p.deviceName)
                           << ",\"vendor_id\":" << p.vendorID << ",\"device_id\":" << p.deviceID
                           << ",\"driver_version\":" << p.driverVersion << ",\"api_version\":" << p.apiVersion
-                          << ",\"device_type\":" << unsigned(p.deviceType) << ",\"queues\":[";
+                          << ",\"device_type\":" << unsigned(p.deviceType);
+                VkPhysicalDeviceMemoryProperties memory{}; vkGetPhysicalDeviceMemoryProperties(devices[i],&memory);
+                uint64_t localBytes=0;
+                for(uint32_t h=0;h<memory.memoryHeapCount;++h)
+                    if(memory.memoryHeaps[h].flags&VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) localBytes+=memory.memoryHeaps[h].size;
+                std::cout << ",\"limits\":{\"max_workgroup_invocations\":" << p.limits.maxComputeWorkGroupInvocations
+                          << ",\"max_workgroup_size_x\":" << p.limits.maxComputeWorkGroupSize[0]
+                          << ",\"max_workgroup_count_x\":" << p.limits.maxComputeWorkGroupCount[0]
+                          << ",\"max_shared_memory_bytes\":" << p.limits.maxComputeSharedMemorySize
+                          << ",\"max_storage_buffer_range\":" << p.limits.maxStorageBufferRange
+                          << ",\"device_local_heap_bytes\":" << localBytes << "}";
+                if(app.apiVersion>=VK_API_VERSION_1_1 && p.apiVersion>=VK_API_VERSION_1_1){
+                    VkPhysicalDeviceSubgroupProperties subgroup{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES};
+                    VkPhysicalDeviceProperties2 props{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+                    props.pNext=&subgroup;vkGetPhysicalDeviceProperties2(devices[i],&props);
+                    std::cout << ",\"subgroup_size\":" << subgroup.subgroupSize
+                              << ",\"subgroup_compute_supported\":" << ((subgroup.supportedStages&VK_SHADER_STAGE_COMPUTE_BIT)?"true":"false");
+                }
+                std::cout << ",\"queues\":[";
                 for(size_t j=0;j<qs.size();++j){
                     if(j) std::cout << ',';
                     std::cout << "{\"index\":" << j << ",\"flags\":" << qs[j].queueFlags
-                              << ",\"timestamp_valid_bits\":" << qs[j].timestampValidBits << "}";
+                              << ",\"queue_count\":" << qs[j].queueCount << ",\"timestamp_valid_bits\":" << qs[j].timestampValidBits << "}";
                 }
                 std::cout << "]}";
             }
