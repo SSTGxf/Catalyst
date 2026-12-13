@@ -28,10 +28,10 @@ def configure_history(manifest):
         if type(h.setdefault("defer_non_improved",False)) is not bool:
             raise ValueError("defer_non_improved must be boolean")
     n=manifest.get("max_experiments")
-    if n is not None and (type(n) is not int or not 1<=n<=203):
+    if "max_experiments" in manifest and (type(n) is not int or not 1<=n<=203):
         raise ValueError("max_experiments must be 1–203")
     t=manifest.get("max_wall_seconds")
-    if t is not None and (type(t) not in (float,int) or not math.isfinite(t) or not 1<=t<=86400):
+    if "max_wall_seconds" in manifest and (type(t) not in (float,int) or not math.isfinite(t) or not 1<=t<=86400):
         raise ValueError("max_wall_seconds must be 1–86400")
     return h
 
@@ -102,7 +102,7 @@ class Ledger:
         if row["decision"] not in ("review_required","not_improved","not_reproduced","unstable",
                                    "validation_failed","gpu_regression","gpu_correctness_failed",
                                    "secondary_objective_failed"):
-            return
+            return False
         # Keep cache small and avoid persisting large raw failed-validation reports.
         for phase in ("initial","confirmation"):
             if phase in obj:
@@ -111,11 +111,12 @@ class Ledger:
         obj["baseline_anchor"]=self.anchor
         payload=json.dumps(obj,allow_nan=False,separators=(",",":"))
         if len(payload)>65536:
-            return
+            return False
         with self.connect() as db:
             db.execute("INSERT OR REPLACE INTO observations_v1 VALUES(?,?,?,?,?,?)",
                        (self.scope,key,self.run_id,time.time(),row["decision"],payload))
             db.execute("DELETE FROM observations_v1 WHERE rowid IN (SELECT rowid FROM observations_v1 ORDER BY recorded DESC LIMIT -1 OFFSET ?)",(MAX_RECORDS,))
+        return True
     def evidence(self,key):
         rows=self.read(key)
         # Only two independent runs with a stable 'not_improved' result are
