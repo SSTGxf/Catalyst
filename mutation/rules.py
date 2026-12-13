@@ -10,7 +10,7 @@ class Mutation:
     line: int
     replacement: bytes
 
-RULES = ("cpp_unroll", "python_range_sum")
+RULES = ("cpp_unroll", "python_range_sum", "glsl_define")
 CPP = {".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".hh"}
 
 def generate(path, original, rules):
@@ -23,6 +23,18 @@ def generate(path, original, rules):
     lines = text.splitlines(keepends=True)
     for i, line in enumerate(lines[:-1]):
         ending = "\r\n" if line.endswith("\r\n") else "\n"
+        if "glsl_define" in rules and suffix in {".comp",".glsl",".vert",".frag"}:
+            mark=re.fullmatch(r"[ \t]*// catalyst:define ([0-9]+(?: [0-9]+){1,15})[ \t]*",line.rstrip("\r\n"))
+            definition=re.fullmatch(r"([ \t]*#define[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]+)([0-9]+)([ \t]*(?:\r?\n)?)",lines[i+1])
+            if mark and definition:
+                choices=sorted(set(int(v) for v in mark[1].split()))
+                current=int(definition[3])
+                if current in choices and all(1<=v<=65536 for v in choices):
+                    for value in choices:
+                        if value==current:
+                            continue
+                        updated="".join(lines[:i+1])+definition[1]+str(value)+definition[4]+"".join(lines[i+2:])
+                        yield Mutation(path,f"glsl_define_{definition[2]}_{value}",i+1,updated.encode("utf-8"))
         if "cpp_unroll" in rules and suffix in CPP:
             match = re.fullmatch(r"([ \t]*)// catalyst:unroll[ \t]*", line.rstrip("\r\n"))
             if match and re.match(r"\s*for\s*\(", lines[i+1]):
