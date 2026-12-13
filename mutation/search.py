@@ -1,5 +1,6 @@
 """Bounded mutation search over committed sources; never writes to target Git refs."""
 import copy
+import hashlib
 import json
 import math
 from pathlib import Path, PurePosixPath
@@ -153,15 +154,25 @@ def search(repo, cfg, baseline, manifest, output, run, experiment):
                         git("diff", "--binary", "--no-ext-diff", "--no-textconv",
                             "--output="+str(patch), sha, candidate, "--")
                         row["patch"] = patch.name
+                        row["patch_sha256"] = hashlib.sha256(patch.read_bytes()).hexdigest()
             except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
                 row["decision"] = "experiment_failed"
                 row["error"] = str(exc)[-8192:]
             records.append(row)
             # Checkpoint each completed candidate, including failures.
-            (output/"progress.json").write_text(json.dumps(records, indent=2, allow_nan=False)+"\n", encoding="utf-8")
+            checkpoint=output/"progress.tmp"
+            checkpoint.write_text(json.dumps(records, indent=2, allow_nan=False)+"\n", encoding="utf-8")
+            checkpoint.replace(output/"progress.json")
+    ranked=sorted(
+        [{"id":r["id"],"rule":r["rule"],"patch":r["patch"],"patch_sha256":r["patch_sha256"],
+          "conservative_reduction_percent":min(r["initial"]["time_reduction_percent"],
+                                               r["confirmation"]["time_reduction_percent"])}
+         for r in records if r["decision"]=="review_required"],
+        key=lambda r:(-r["conservative_reduction_percent"],r["id"]))
     return {"schema_version": 1, "mode": "mutation_search", "baseline": sha,
             "baseline_measurements": baseline_report, "manifest": manifest,
             "candidates": records, "generated": len(records),
+            "ranked_review_candidates":ranked,
             "review_required": sum(r["decision"] == "review_required" for r in records),
             "objective": ("biocompute_kernel_interval_sum" if "biocompute" in gpu else "gpu_interval_sum") if gpu else "process_wall_clock_seconds",
             "limitations": ["Only marked source sites are transformed.",
