@@ -42,8 +42,8 @@ def configure_gpu(cfg, command):
         if type(n) is not int or not 1<=n<=100000:
             raise ValueError("Invalid minimum dispatch count")
     if "objective" in cfg:
-        if not cfg.get("dispatch") or not cfg["required"]:
-            raise ValueError("GPU objective requires mandatory dispatch evidence")
+        if sum(k in cfg for k in ("dispatch","biocompute"))!=1 or not cfg["required"]:
+            raise ValueError("GPU objective requires exactly one mandatory timing source")
         configure_objective(cfg["objective"])
     if "dispatch" in cfg:
         n=cfg["dispatch"].setdefault("warmups_per_group",0)
@@ -51,12 +51,17 @@ def configure_gpu(cfg, command):
             raise ValueError("Invalid GPU warmup count")
     if "biocompute" in cfg:
         b=cfg["biocompute"]
-        if not isinstance(b,dict) or set(b)!={"command","expected_device","expected_steps","expected_tokens"}:
+        if not isinstance(b,dict) or set(b)-{"command","expected_device","expected_steps","expected_tokens","options"}:
             raise ValueError("Invalid BioCompute profiler configuration")
         command(b["command"])
-        if not isinstance(b["expected_device"],str) or not b["expected_device"]:
+        if not isinstance(b.get("expected_device"),str) or not b["expected_device"]:
             raise ValueError("BioCompute requires exact device name")
-        for k in ("expected_steps","expected_tokens"):
-            if type(b[k]) is not int or b[k]<=0:
+        for k,limit in (("expected_steps",100000),("expected_tokens",2**53-1)):
+            if type(b.get(k)) is not int or not 1<=b[k]<=limit:
                 raise ValueError("Invalid BioCompute "+k)
+        if "--options" in b["command"]:
+            raise ValueError("Catalyst supplies BioCompute profile options")
+        options=b.setdefault("options",{})
+        if not isinstance(options,dict) or set(options)-{"fast_path","v22","deep_v22","fused_qkv","optimized","pooled","recompute"} or any(type(v) is not int or v not in (0,1) for v in options.values()):
+            raise ValueError("BioCompute options must be supported binary feature switches")
     return cfg
