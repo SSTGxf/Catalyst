@@ -24,7 +24,11 @@ from mutation.search import load_manifest, search
 from validation.config import configure
 from validation.runner import validate
 
-VERSION = "0.4.3"
+from validation.memory.config import configure_memory
+from validation.memory.runner import memory_checks
+from validation.stress import configure_stress, stress_checks
+
+VERSION = "0.4.5"
 
 def command(value):
     if not isinstance(value, list) or not value or any(
@@ -38,7 +42,7 @@ def load_config(path):
     if not isinstance(cfg, dict):
         raise ValueError("Configuration must be an object")
     unknown = set(cfg) - {"build", "test", "benchmark", "warmups", "samples",
-                          "timeout_seconds", "min_improvement_percent", "profiling", "validation"}
+                          "timeout_seconds", "min_improvement_percent", "profiling", "validation", "memory_checks", "stress_checks"}
     if unknown:
         raise ValueError(f"Unknown configuration keys: {sorted(unknown)}")
     for stage in ("build", "test"):
@@ -90,6 +94,8 @@ def load_config(path):
             if not isinstance(cols, dict) or set(cols) != {"pid", "module", "function", "weight"} or any(not isinstance(v, str) or not v for v in cols.values()) or len(set(cols.values())) != 4:
                 raise ValueError("Specify four distinct WPA CSV column names")
     configure(cfg.setdefault("validation", []), command)
+    configure_memory(cfg.setdefault("memory_checks", []), command)
+    configure_stress(cfg.setdefault("stress_checks", []), command)
     return cfg
 
 def run(argv, cwd, timeout, capture=False):
@@ -145,22 +151,39 @@ def experiment(repo, cfg, baseline, candidate, trace_dir=None):
         root = Path(tmp)
         clone = root / "source"
         run(["git", "clone", "--no-hardlinks", "--", repo, str(clone)], root, timeout)
+        def checkout(label, sha):
+            path = root / label
+            run(["git", "worktree", "add", "--detach", str(path), sha], clone, timeout)
+            return path
         paths, revisions = {}, {}
         for label, ref in refs.items():
             sha = run(["git", "rev-parse", "--verify", "--end-of-options",
                        ref + "^{commit}"], clone, timeout, capture=True)
             if len(sha) not in (40, 64) or any(c not in "0123456789abcdef" for c in sha):
                 raise RuntimeError("Unexpected Git commit identifier")
-            path = root / label
-            run(["git", "worktree", "add", "--detach", str(path), sha], clone, timeout)
+            path = checkout(label, sha)
             paths[label], revisions[label] = path, sha
             print(f"{label}: {sha}", file=sys.stderr)
             for stage in ("build", "test"):
                 for argv in cfg[stage]:
                     run(argv, path, timeout)
         validation = validate(cfg.get("validation", []), paths, timeout)
+        if validation["status"] != "failed":
+            extra = memory_checks(cfg.get("memory_checks", []), revisions, checkout, cfg, run)
+            if not any(row["status"] in ("error", "failed") for row in extra):
+                extra.extend(stress_checks(cfg.get("stress_checks", []), revisions, checkout, cfg, run))
+            if extra:
+                validation["cases"].extend(extra)
+                failed = any(row["status"] in ("error", "failed") for row in extra)
+                paired = "candidate" in paths
+                validation["status"] = "failed" if failed else "passed" if paired else "baseline_only"
+                validation["passed"] = False if failed else True if paired else None
+                validation.setdefault("limitations", []).extend([
+                    "Memory checks cover configured user-mode workloads only; positive controls do not prove instrumentation coverage.",
+                    "Sampled RSS may miss short peaks and double-count shared pages; growth is not proof of a leak.",
+                    "Stress output comparisons cover repeated configured inputs, not all possible executions."])
         if validation["status"] == "failed":
-            return {"schema_version": 3, "catalyst_version": VERSION,
+            return {"schema_version": 4, "catalyst_version": VERSION,
                     "created_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
                     "configuration": cfg, "revisions": {label: {"commit": sha} for label, sha in revisions.items()},
                     "configured_tests_passed": bool(cfg["test"]),
@@ -190,7 +213,7 @@ def experiment(repo, cfg, baseline, candidate, trace_dir=None):
             summary["profiling"] = measured
             summary["analysis"] = analyze(summary, measured.get("telemetry"), measured.get("python"), measured.get("windows"))
         report = {
-            "schema_version": 3, "catalyst_version": VERSION,
+            "schema_version": 4, "catalyst_version": VERSION,
             "created_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
             "host": {"platform": platform.platform(), "machine": platform.machine(),
                      "processor": platform.processor(), "logical_cpus": os.cpu_count(),
