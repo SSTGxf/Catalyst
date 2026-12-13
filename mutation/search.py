@@ -57,6 +57,8 @@ def assess(report, manifest):
             "time_reduction_percent": report["comparison"]["time_reduction_percent"]}
 
 def search(repo, cfg, baseline, manifest, output, run, experiment):
+    if cfg.get("profiling", {}).get("gpu"):
+        raise ValueError("GPU profiling is supported in direct experiments only")
     if "candidate" in cfg.get("provenance", {}):
         raise ValueError("Generated candidates cannot declare an upstream identity")
     if not cfg["test"]:
