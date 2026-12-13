@@ -48,6 +48,11 @@ def load_config(path):
 
 def run(argv, cwd, timeout, capture=False):
     argv = [sys.executable if x == "{python}" else x for x in argv]
+    # Resolve explicit relative executable paths against the checkout (Windows
+    # CreateProcess does not reliably use cwd for executable resolution).
+    executable = Path(argv[0])
+    if not executable.is_absolute() and ("/" in argv[0] or "\\\\" in argv[0]):
+        argv[0] = str((Path(cwd) / executable).resolve())
     start = time.perf_counter_ns()
     # Disk-backed output avoids unbounded RAM consumption from noisy builds.
     with tempfile.TemporaryFile() as out:
