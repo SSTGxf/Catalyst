@@ -1,0 +1,53 @@
+{
+  "build": [],
+  "test": [
+    [
+      "{python}",
+      "examples/validation_workload.py",
+      "exact"
+    ]
+  ],
+  "benchmark": [
+    "{python}",
+    "examples/validation_workload.py",
+    "numeric"
+  ],
+  "samples": 3,
+  "warmups": 0,
+  "timeout_seconds": 30,
+  "validation": [
+    {
+      "name": "exact-output",
+      "kind": "exact",
+      "command": [
+        "{python}",
+        "examples/validation_workload.py",
+        "exact"
+      ]
+    },
+    {
+      "name": "numerical-output",
+      "kind": "numeric",
+      "command": [
+        "{python}",
+        "examples/validation_workload.py",
+        "numeric"
+      ],
+      "atol": 0.00001,
+      "rtol": 0.0001
+    },
+    {
+      "name": "rendered-frame",
+      "kind": "image",
+      "command": [
+        "{python}",
+        "examples/validation_workload.py",
+        "image",
+        "{validation_dir}"
+      ],
+      "output": "frame.png",
+      "pixel_tolerance": 0,
+      "max_changed_fraction": 0
+    }
+  ]
+}
