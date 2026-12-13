@@ -202,6 +202,8 @@ def search(repo, cfg, baseline, manifest, output, run, experiment):
                     scheduler.seed_history(variant,confirmed[0])
                     history_summary["prior_confirmed_candidates"]+=1
         while True:
+            if not scheduler.pending or len(scheduler.history)>=manifest["max_candidates"]:
+                break
             if not budget_available(2):
                 stop_reason="experiment_or_wall_budget"
                 break
@@ -271,8 +273,8 @@ def search(repo, cfg, baseline, manifest, output, run, experiment):
             checkpoint.write_text(json.dumps(records, indent=2, allow_nan=False)+"\n", encoding="utf-8")
             checkpoint.replace(output/"progress.json")
             if ledger:
-                ledger.write(key,row)
-                history_summary["written"]+=1
+                if ledger.write(key,row):
+                    history_summary["written"]+=1
     ranked=rank_candidates(records,manifest)
     return {"schema_version": 4, "mode": "mutation_search", "baseline": sha,
             "baseline_measurements": baseline_report, "baseline_attempts":len(baseline_attempts), "manifest": manifest,
