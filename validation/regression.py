@@ -76,6 +76,8 @@ def evaluate(case,metrics):
         b,c=metrics["baseline"]["median"],metrics["candidate"]["median"]
         if b>0:
             change=(c-b)/b*100*(1 if direction=="lower" else -1)
+            if not math.isfinite(change):
+                raise ValueError("Relative metric change overflow")
         if "max_regression_percent" in case:
             if b==0 and direction=="lower" and c>0:
                 failures.append("candidate: regression from zero baseline")
