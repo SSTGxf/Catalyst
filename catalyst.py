@@ -260,6 +260,11 @@ def experiment(repo, cfg, baseline, candidate, trace_dir=None):
             "acceptance": {"validation": gate, "timing": {"status": "baseline_only"}},
             "benchmark_status": "completed",
         }
+        report["warnings"] = []
+        if any(s["median_seconds"] < .5 for s in summaries.values()):
+            report["warnings"].append("Sub-500 ms process-wall workload: startup and host overhead may dominate; not GPU kernel timing.")
+        if any(s.get("upstream",{}).get("verification") == "tree_mismatch" for s in summaries.values()):
+            report["warnings"].append("Declared upstream tree differs from tested tree; do not attribute results to the upstream revision.")
         if candidate is not None:
             report["comparison"] = compare(summaries["baseline"], summaries["candidate"],
                                           cfg["min_improvement_percent"], bool(cfg["test"]))
