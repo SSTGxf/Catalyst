@@ -9,7 +9,7 @@ Catalyst v0.3.0 builds on isolated Git revision benchmarking with optional proce
 Requires Python 3.10+ and Git. Windows is the initial target; the core is also portable to Linux. Target projects require their own compilers and dependencies.
 
 ```powershell
-git clone https://github.com/SSTGxf/Catalyst..git Catalyst
+git clone https://github.com/SSTGxf/Catalyst.git Catalyst
 cd Catalyst
 python catalyst.py --help
 python -m unittest discover -s tests -v
@@ -59,7 +59,7 @@ Add this optional object to an existing experiment configuration:
 
 Native C/C++ applications can use process telemetry and opt-in WPR sampled CPU capture. See [native Windows setup](docs/windows-profiling.md) for persistent ETL artifacts and configurable WPA CSV attribution. Python function timing and process sampling are collected in separate runs after baseline timing. Reports include function-level self/cumulative time, caller/callee relationships, sampled RSS, observed CPU activity, thread distribution, measurement variation and evidence-linked suggestions. These observations are not proof of bottleneck causality. See [v0.2 scope and limitations](docs/v0.2.md).
 
-**Verification:** Windows CI checkout is blocked by the repository's trailing dot; rename it to Catalyst. The v0.2.4 Linux CI matrix passed on Python 3.10 and 3.12. v0.2.6 and live native tracing still require verification; no verified stable release is claimed yet.
+**Verification:** The repository has been renamed to Catalyst to remove the Windows checkout blocker; fresh CI verification is required. The v0.2.4 Linux CI matrix passed on Python 3.10 and 3.12. v0.2.6 and live native tracing still require verification; no verified stable release is claimed yet.
 
 ## Mutation search (v0.3.0)
 
