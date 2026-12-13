@@ -9,3 +9,5 @@ gpu-build/
 CMakeCache.txt
 CMakeFiles/
 wall-probe.json
+
+dx-build/
