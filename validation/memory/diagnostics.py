@@ -45,6 +45,8 @@ def evidence(code, data, case):
     own = (case["error_marker"] in text if kind == "custom"
            else bool(re.search(PATTERNS[kind], text)))
     any_error = own or any(re.search(p,text) for p in ALL_PATTERNS)
+    if kind == "asan":
+        own = bool(re.search(r"(?:ERROR|SUMMARY): AddressSanitizer",text))
     clean_valgrind = kind != "valgrind" or bool(re.search(r"ERROR SUMMARY:\s*0 errors",text))
     return {"returncode": code, "expected_marker": own, "diagnostic_error": bool(any_error),
             "clean_summary_present": clean_valgrind, "log_sha256": hashlib.sha256(data).hexdigest(),
