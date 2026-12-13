@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import time
 from profiling.base import resolve_argv
+from .nvidia import sample as nvidia_sample
 
 def linux_sample(adapter, root=Path("/sys/class/drm")):
     if not re.fullmatch(r"card[0-9]+",adapter):
@@ -21,8 +22,25 @@ def linux_sample(adapter, root=Path("/sys/class/drm")):
     total=int((dev/"mem_info_vram_total").read_text().strip())
     if not 0<=busy<=100 or not 0<=used<=total or total<=0:
         raise ValueError("Invalid AMD GPU counters")
-    return {"utilization_percent":busy,"dedicated_bytes":used,"capacity_bytes":total,
+    result={"utilization_percent":busy,"dedicated_bytes":used,"capacity_bytes":total,
             "identity":dev.resolve().name}
+    # Optional sensors: do not fail core counters if hwmon is unavailable.
+    for hw in sorted((dev/"hwmon").glob("hwmon*")):
+        try:
+            result["temperature_c"]=int((hw/"temp1_input").read_text().strip())/1000
+            break
+        except (OSError,ValueError):
+            continue
+    for field,file in (("graphics_clock_mhz","pp_dpm_sclk"),("memory_clock_mhz","pp_dpm_mclk")):
+        try:
+            active=[l for l in (dev/file).read_text().splitlines() if "*" in l]
+            if len(active)==1:
+                m=re.search(r"([0-9.]+)\s*[mM][hH][zZ]",active[0])
+                if m:
+                    result[field]=float(m[1])
+        except (OSError,ValueError):
+            pass
+    return result
 
 def windows_sample(adapter,timeout):
     # Explicit LUID and physical-adapter component from Windows counter instance names.
@@ -79,6 +97,7 @@ def collect_telemetry(cfg,cwd,timeout):
                 if len(samples)>=10000:
                     raise ValueError("GPU telemetry sample limit exceeded")
                 row=(linux_sample(cfg["adapter"]) if backend=="linux_amdgpu"
+                     else nvidia_sample(cfg["adapter"],min(15,remaining)) if backend=="nvidia_smi"
                      else windows_sample(cfg["adapter"],min(15,remaining)))
                 if proc.poll() is not None:
                     break
@@ -95,7 +114,10 @@ def collect_telemetry(cfg,cwd,timeout):
         raise RuntimeError("Insufficient GPU samples; use a longer workload")
     if len({r["identity"] for r in samples})!=1:
         raise RuntimeError("GPU identity changed during sampling")
-    return {"status":"ok","backend":backend,"adapter":cfg["adapter"],"samples":samples,
+    sensors={k:{"min":min(vals),"max":max(vals),"median":statistics.median(vals)}
+             for k in ("temperature_c","graphics_clock_mhz","memory_clock_mhz")
+             if (vals:=[r[k] for r in samples if r.get(k) is not None])}
+    return {"status":"ok","backend":backend,"adapter":cfg["adapter"],"samples":samples,"sensors":sensors,
             "sample_count":len(samples),"median_utilization_percent":statistics.median(r["utilization_percent"] for r in samples),
             "peak_dedicated_bytes":max(r["dedicated_bytes"] for r in samples),
             "limitations":["Adapter-wide samples include other applications.",
