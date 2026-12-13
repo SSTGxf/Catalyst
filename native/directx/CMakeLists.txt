@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.20)
+project(catalyst_dxgi_probe LANGUAGES CXX)
+if(NOT WIN32)
+    message(FATAL_ERROR "DXGI discovery requires Windows")
+endif()
+add_executable(catalyst_dxgi_probe probe.cpp)
+target_compile_features(catalyst_dxgi_probe PRIVATE cxx_std_17)
+target_link_libraries(catalyst_dxgi_probe PRIVATE dxgi d3d11)
