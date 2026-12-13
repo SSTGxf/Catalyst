@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import time
+import uuid
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -35,7 +36,7 @@ def main():
     try:
         game=subprocess.Popen([str(exe),*cmd[1:]],stdin=subprocess.DEVNULL)
         capture=subprocess.Popen([str(pm),"--process_id",str(game.pid),"--output_file",str(dest),
-                                  "--v1_metrics","--delay",str(a.delay),"--timed",str(a.seconds),
+                                  "--session_name","Catalyst-"+uuid.uuid4().hex,"--v1_metrics","--delay",str(a.delay),"--timed",str(a.seconds),
                                   "--terminate_after_timed","--no_console_stats"],stdin=subprocess.DEVNULL)
         deadline=time.monotonic()+a.delay+a.seconds+30
         while capture.poll() is None:
