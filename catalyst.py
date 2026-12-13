@@ -21,7 +21,10 @@ from reporting.text_report import render
 
 from mutation.search import load_manifest, search
 
-VERSION = "0.3.0"
+from validation.config import configure
+from validation.runner import validate
+
+VERSION = "0.4.3"
 
 def command(value):
     if not isinstance(value, list) or not value or any(
@@ -35,7 +38,7 @@ def load_config(path):
     if not isinstance(cfg, dict):
         raise ValueError("Configuration must be an object")
     unknown = set(cfg) - {"build", "test", "benchmark", "warmups", "samples",
-                          "timeout_seconds", "min_improvement_percent", "profiling"}
+                          "timeout_seconds", "min_improvement_percent", "profiling", "validation"}
     if unknown:
         raise ValueError(f"Unknown configuration keys: {sorted(unknown)}")
     for stage in ("build", "test"):
@@ -86,6 +89,7 @@ def load_config(path):
             cols = exp["columns"]
             if not isinstance(cols, dict) or set(cols) != {"pid", "module", "function", "weight"} or any(not isinstance(v, str) or not v for v in cols.values()) or len(set(cols.values())) != 4:
                 raise ValueError("Specify four distinct WPA CSV column names")
+    configure(cfg.setdefault("validation", []), command)
     return cfg
 
 def run(argv, cwd, timeout, capture=False):
@@ -154,6 +158,14 @@ def experiment(repo, cfg, baseline, candidate, trace_dir=None):
             for stage in ("build", "test"):
                 for argv in cfg[stage]:
                     run(argv, path, timeout)
+        validation = validate(cfg.get("validation", []), paths, timeout)
+        if validation["status"] == "failed":
+            return {"schema_version": 3, "catalyst_version": VERSION,
+                    "created_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
+                    "configuration": cfg, "revisions": {label: {"commit": sha} for label, sha in revisions.items()},
+                    "configured_tests_passed": bool(cfg["test"]),
+                    "validation": validation, "benchmark_status": "skipped_validation_failed",
+                    "comparison": {"decision": "validation_failed"}}
         measurements = {label: [] for label in refs}
         labels = list(refs)
         for i in range(cfg["warmups"] + cfg["samples"]):
@@ -178,7 +190,7 @@ def experiment(repo, cfg, baseline, candidate, trace_dir=None):
             summary["profiling"] = measured
             summary["analysis"] = analyze(summary, measured.get("telemetry"), measured.get("python"), measured.get("windows"))
         report = {
-            "schema_version": 2, "catalyst_version": VERSION,
+            "schema_version": 3, "catalyst_version": VERSION,
             "created_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
             "host": {"platform": platform.platform(), "machine": platform.machine(),
                      "processor": platform.processor(), "logical_cpus": os.cpu_count(),
@@ -186,6 +198,8 @@ def experiment(repo, cfg, baseline, candidate, trace_dir=None):
             "configuration": cfg, "revisions": summaries,
             "configured_tests_passed": bool(cfg["test"]),
             "metric": "process_wall_clock_seconds",
+            "validation": validation,
+            "benchmark_status": "completed",
         }
         if candidate is not None:
             report["comparison"] = compare(summaries["baseline"], summaries["candidate"],
@@ -224,6 +238,8 @@ def main():
             json.dump(report, f, indent=2, allow_nan=False)
             f.write("\n")
         print(render(report) if args.text else json.dumps(report, indent=2, allow_nan=False))
+        if report.get("validation", {}).get("status") == "failed":
+            return 2
     except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
         print(f"Catalyst failed: {exc}", file=sys.stderr)
         return 1
