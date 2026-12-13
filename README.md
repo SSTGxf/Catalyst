@@ -2,7 +2,7 @@
 
 An experimental, evidence-driven software optimization engine.
 
-Catalyst v0.4.9 builds on isolated Git revision benchmarking with optional process telemetry, Python function profiling, call graphs and evidence-based optimization suggestions. Opt-in mutation search now generates constrained source variants in disposable clones and exports reviewable patches. Optional differential output, numerical, image, memory, repeated-workload and secondary regression gates reject incorrect candidates before timing. It does not claim to prove program equivalence.
+Catalyst v0.4.10 builds on isolated Git revision benchmarking with optional process telemetry, Python function profiling, call graphs and evidence-based optimization suggestions. Opt-in mutation search now generates constrained source variants in disposable clones and exports reviewable patches. Optional differential output, numerical, image, memory, repeated-workload and secondary regression gates reject incorrect candidates before timing. It does not claim to prove program equivalence.
 
 ## Quick start
 
@@ -38,7 +38,7 @@ The JSON configuration contains arrays of argv tokens (not shell strings):
 
 The CMake example is illustrative; configure commands for the actual project. Paths are relative to each isolated checkout. Use `{python}` as an argv token for the current Python interpreter. For remote branches use e.g. `origin/main`. Uncommitted working-tree changes are not included. Submodules are not automatically initialized.
 
-Each revision is resolved to a commit SHA, built and tested in a separate temporary Git worktree. Benchmark samples alternate revision order to reduce drift. Reports contain raw wall-clock samples, median, median absolute deviation, revision identity, settings and host metadata. Failed builds, correctness tests and benchmark processes abort the experiment. A candidate is never merged or modified automatically.
+Each revision is resolved to a commit SHA, built and tested in a separate temporary Git worktree. Benchmark samples alternate revision order to reduce drift. Reports contain raw wall-clock samples, median, median absolute deviation, revision identity, settings and host metadata. Failed builds and correctness tests reject the experiment with a structured report; failed benchmark processes abort the experiment. A candidate is never merged or modified automatically.
 
 A performance signal is descriptive, not statistical proof. Keep conditions stable, use representative tests and reproduce results before accepting changes. Startup overhead is included. GPU timing and application-specific metrics remain future work.
 
@@ -93,7 +93,16 @@ Configure separate sanitizer builds and positive controls, sampled RSS or Python
 python catalyst.py --repo . --config examples/policy.json --baseline HEAD --candidate HEAD --report policy-results.json --text
 ```
 
-Secondary workloads protect wall-clock and application-reported JSON metrics using absolute and relative limits. An opt-in acceptance policy requires named validation groups and can reject unstable or inconsistent timing. The BioCompute Windows pilot template is included; it has not been executed on a physical GPU. See [v0.4.9 documentation](docs/v0.4.9.md).
+Secondary workloads protect wall-clock and application-reported JSON metrics using absolute and relative limits. An opt-in acceptance policy requires named validation groups and can reject unstable or inconsistent timing. The BioCompute Windows pilot template is included; Muse reported a successful physical RX 5700 XT baseline in v0.4.9 (not an optimization result). See [v0.4.9 documentation](docs/v0.4.9.md).
+
+## Pilot stabilization (v0.4.10)
+
+```powershell
+python catalyst.py --doctor
+python catalyst.py --git "F:/MinGit/cmd/git.exe" --doctor
+```
+
+Portable Git selection, actual commit/tree identity and declared snapshot provenance, structured build/test rejection reports, clean informational output and short-workload warnings address the physical pilot findings. See [v0.4.10 notes](docs/v0.4.10.md).
 
 ## Roadmap
 
@@ -103,7 +112,8 @@ Secondary workloads protect wall-clock and application-reported JSON metrics usi
 - v0.3 — constrained source mutation, isolated experiments, confirmation and patch export (Windows/Linux CI passed)
 - v0.4.0–0.4.3 — exact, numerical and visual differential validation (Windows/Linux CI passed)
 - v0.4.4–0.4.5 — memory diagnostics and stress/repeatability gates (Windows/Linux CI passed)
-- v0.4.6–0.4.9 — secondary regression workloads, unified acceptance policy, integration tests and BioCompute pilot template (CI and physical pilot verification pending)
+- v0.4.6–0.4.9 — secondary regression workloads, unified acceptance policy, integration tests and BioCompute pilot template (CI passed; operator-reported physical baseline passed)
+- v0.4.10 — pilot stabilization (fresh verification pending)
 - v0.5 — GPU profiling and application metric adapters
 - v0.6+ — experimental search, hardware-specific tuning and persistent experiment ledger
 
