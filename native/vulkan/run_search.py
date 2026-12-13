@@ -12,13 +12,17 @@ def main():
     p.add_argument("--adapter",required=True,type=int)
     p.add_argument("--output",required=True,help="New experiment directory")
     p.add_argument("--baseline",default="HEAD")
-    p.add_argument("--candidates",type=int,default=6)
+    p.add_argument("--max-changes",type=int,choices=(1,2),default=1)
+    p.add_argument("--candidates",type=int,help="Candidate cap (default: all 6 singles or all 15 single/combined variants)")
     p.add_argument("--captures",type=int,default=5)
     p.add_argument("--layout",choices=("single","multi"),default="multi" if os.name=="nt" else "single")
     p.add_argument("--git",help="Optional absolute portable Git executable")
     args=p.parse_args()
-    if not 1<=args.candidates<=6 or not 3<=args.captures<=20:
-        p.error("Candidates must be 1–6 and captures 3–20")
+    limit=6 if args.max_changes==1 else 15
+    if args.candidates is None:
+        args.candidates=limit
+    if not 1<=args.candidates<=limit or not 3<=args.captures<=20:
+        p.error(f"Candidates must be 1–{limit} and captures 3–20")
     repo=Path(__file__).resolve().parents[2]
     probe=Path(args.probe).absolute()
     devices=json.loads(subprocess.check_output([str(probe),"--list"],text=True,timeout=30))["devices"]
@@ -41,7 +45,7 @@ def main():
                             **{"expected_"+k:device[k] for k in ("vendor_id","device_id","driver_version","api_version")}},
                 "objective":{"captures":args.captures,"min_improvement_percent":5,
                              "max_regression_percent":5,"max_relative_mad":.1,"min_win_fraction":.8}}}}
-    manifest={"files":["native/vulkan/probe.comp"],"rules":["glsl_define"],"max_candidates":args.candidates,
+    manifest={"files":["native/vulkan/probe.comp"],"rules":["glsl_define"],"max_candidates":args.candidates,"max_changes":args.max_changes,
               "max_relative_mad":.1,"min_win_fraction":.8}
     for name,data in (("config.json",config),("manifest.json",manifest),("selected-device.json",device)):
         (out/name).write_text(json.dumps(data,indent=2)+"\n",encoding="utf-8")
