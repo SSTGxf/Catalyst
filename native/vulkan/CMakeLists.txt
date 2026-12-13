@@ -1,7 +1,17 @@
 cmake_minimum_required(VERSION 3.24)
 project(catalyst_vk_probe LANGUAGES CXX)
 find_package(Vulkan REQUIRED COMPONENTS glslc)
+# Host launch dimensions must follow the mutated shader constants.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/probe.comp")
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/probe.comp" LOCAL_LINE REGEX "^#define LOCAL_SIZE [0-9]+$")
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/probe.comp" ITEMS_LINE REGEX "^#define ITEMS_PER_THREAD [0-9]+$")
+if(NOT LOCAL_LINE OR NOT ITEMS_LINE)
+    message(FATAL_ERROR "Missing probe shader tuning constants")
+endif()
+string(REGEX REPLACE "^#define LOCAL_SIZE " "" LOCAL_SIZE "${LOCAL_LINE}")
+string(REGEX REPLACE "^#define ITEMS_PER_THREAD " "" ITEMS_PER_THREAD "${ITEMS_LINE}")
 add_executable(catalyst_vk_probe probe.cpp)
+target_compile_definitions(catalyst_vk_probe PRIVATE CATALYST_LOCAL_SIZE=${LOCAL_SIZE} CATALYST_ITEMS_PER_THREAD=${ITEMS_PER_THREAD})
 target_compile_features(catalyst_vk_probe PRIVATE cxx_std_17)
 target_link_libraries(catalyst_vk_probe PRIVATE Vulkan::Vulkan)
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/probe.spv"
