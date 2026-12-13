@@ -5,13 +5,14 @@ from .dispatch import collect_dispatch
 from .telemetry import collect_telemetry
 from .analysis import analyze_dispatch
 from .biocompute import collect_biocompute
+from .frames import collect_frames
 
 def collect_gpu(cfg,cwd,timeout,objective_results=None):
     result={"status":"ok","required":cfg.get("required",True)}
     objective_results=objective_results or {}
     if cfg.get("inventory",True):
         result["inventory"]=inventory()
-    for name,collector in (("telemetry",collect_telemetry),("dispatch",collect_dispatch),("biocompute",collect_biocompute)):
+    for name,collector in (("telemetry",collect_telemetry),("dispatch",collect_dispatch),("biocompute",collect_biocompute),("frames",collect_frames)):
         if name not in cfg:
             continue
         try:
@@ -23,6 +24,6 @@ def collect_gpu(cfg,cwd,timeout,objective_results=None):
         except (OSError,ValueError,RuntimeError,KeyError,TypeError,OverflowError,RecursionError,subprocess.SubprocessError) as exc:
             result[name]={"status":"error","error":str(exc)[-4096:]}
             result["status"]="error"
-    if "inventory" in result and result["inventory"]["status"]!="ok" and not any(k in cfg for k in ("telemetry","dispatch","biocompute")):
+    if "inventory" in result and result["inventory"]["status"]!="ok" and not any(k in cfg for k in ("telemetry","dispatch","biocompute","frames")):
         result["status"]="error"
     return result
