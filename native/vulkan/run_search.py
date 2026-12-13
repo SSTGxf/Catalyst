@@ -48,7 +48,7 @@ def main():
             p.error(status["error"])
     repo=ROOT
     probe=Path(args.probe).absolute()
-    devices=json.loads(subprocess.check_output([str(probe),"--list"],text=True,timeout=30))["devices"]
+    devices=json.loads(subprocess.check_output([str(probe),"--list"],text=True,encoding="utf-8",timeout=30))["devices"]
     device=next((d for d in devices if d["index"]==args.adapter),None)
     if not device or not any(q["flags"]&2 and q["timestamp_valid_bits"] and q.get("queue_count",0)>0 for q in device["queues"]):
         p.error("Selected device lacks timestamp-capable compute queue")
