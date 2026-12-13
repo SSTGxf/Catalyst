@@ -35,6 +35,15 @@ def configure_memory(cases, command):
                 v = case["max_increase_percent"]
                 if type(v) not in (int, float) or not math.isfinite(v) or v < 0:
                     raise ValueError("max_increase_percent must be finite and nonnegative")
+        elif kind == "tracemalloc":
+            if set(case) - {"name","kind","command","max_peak_bytes","max_increase_percent"} or not ({"max_peak_bytes","max_increase_percent"} & set(case)):
+                raise ValueError("tracemalloc requires an allocation peak limit")
+            if "max_peak_bytes" in case and (type(case["max_peak_bytes"]) is not int or case["max_peak_bytes"] < 0):
+                raise ValueError("max_peak_bytes must be a nonnegative byte count")
+            if "max_increase_percent" in case:
+                v = case["max_increase_percent"]
+                if type(v) not in (int,float) or not math.isfinite(v) or v < 0:
+                    raise ValueError("max_increase_percent must be finite and nonnegative")
         elif kind in BACKENDS:
             allowed = {"name", "kind", "command", "build", "probe", "error_marker"}
             if set(case) - allowed:
