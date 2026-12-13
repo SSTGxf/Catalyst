@@ -14,6 +14,13 @@ from validation.memory.runner import rss_limits
 from validation.stress import configure_stress, stress_checks
 
 class ReliabilityTests(unittest.TestCase):
+    def test_traced_python_allocations(self):
+        from validation.memory.python_alloc import measure
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp)/"app.py").write_text("data=bytearray(1024*1024)\n",encoding="utf-8")
+            m=measure(["{python}","app.py"],tmp,10)
+            self.assertGreaterEqual(m["peak_traced_bytes"],1024*1024)
+
     def test_memory_limits(self):
         case = {"max_peak_bytes":200,"max_growth_bytes":20,"max_increase_percent":10}
         failures, change = rss_limits(case, {
