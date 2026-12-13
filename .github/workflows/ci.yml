@@ -50,3 +50,16 @@ jobs:
         run: python native/vulkan/check_probe.py gpu-build/catalyst_vk_probe gpu-build/probe.spv
       - name: Compile and verify all 15 single and combined shader variants on software Vulkan
         run: python native/vulkan/check_variants.py
+  directx-probe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S native/directx -B dx-build
+      - run: cmake --build dx-build --config Release
+      - name: Enumerate runner adapters (feature support may be unavailable)
+        shell: pwsh
+        run: |
+          $result = & .\dx-build\Release\catalyst_dxgi_probe.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $data = $result | ConvertFrom-Json
+          if ($data.backend -ne 'dxgi' -or $null -eq $data.devices) { throw 'Invalid DXGI JSON' }
