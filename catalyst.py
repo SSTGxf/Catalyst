@@ -31,14 +31,15 @@ from validation.stress import configure_stress, stress_checks
 from validation.regression import configure_regressions, regression_checks
 from validation.policy import configure_policy, validation_gate, timing_gate
 
-from git_tools import find_git, doctor
+from git_tools import find_git
+from toolchain import find_cmake, doctor, tracked_build_cache
 from provenance import configure_provenance, identity
 
 from profiling.gpu.config import configure_gpu
 from profiling.gpu.runner import collect_gpu
 from profiling.gpu.objective import collect_objective, apply_wall_guard
 
-VERSION = "0.6.0"
+VERSION = "0.6.3"
 
 def command(value):
     if not isinstance(value, list) or not value or any(
@@ -116,6 +117,8 @@ def load_config(path):
 def run(argv, cwd, timeout, capture=False):
     if argv and argv[0] == "git":
         argv = [find_git(), *argv[1:]]
+    elif argv and argv[0] == "cmake":
+        argv = [find_cmake(), *argv[1:]]
     argv = resolve_argv(argv, cwd)
     start = time.perf_counter_ns()
     # Disk-backed output avoids unbounded RAM consumption from noisy builds.
@@ -187,6 +190,10 @@ def experiment(repo, cfg, baseline, candidate, trace_dir=None):
                 for index, argv in enumerate(cfg[stage]):
                     row = {"revision": label, "stage": stage, "command_index": index, "command": argv}
                     try:
+                        if stage == "build" and Path(argv[0]).name.lower() in ("cmake","cmake.exe"):
+                            caches = tracked_build_cache(path, run, timeout)
+                            if caches:
+                                raise ValueError("Committed CMake cache contaminates isolated build: "+", ".join(caches[:10]))
                         run(argv, path, timeout)
                         row["status"] = "passed"
                         stages.append(row)
@@ -335,10 +342,13 @@ def main():
     parser.add_argument("--mutations", help="Opt-in JSON mutation manifest")
     parser.add_argument("--patch-dir", help="New directory for mutation results and review patches")
     parser.add_argument("--git", help="Absolute Git executable path (including portable MinGit)")
-    parser.add_argument("--doctor", action="store_true", help="Check Git availability without running an experiment")
+    parser.add_argument("--cmake", help="Absolute CMake executable path (optional portable installation)")
+    parser.add_argument("--doctor", action="store_true", help="Check Git and optional CMake availability")
     args = parser.parse_args()
     if args.git:
         os.environ["CATALYST_GIT"] = args.git
+    if args.cmake:
+        os.environ["CATALYST_CMAKE"] = args.cmake
     if args.doctor:
         result = doctor()
         print(json.dumps(result,indent=2))
@@ -350,7 +360,8 @@ def main():
         if report_path.exists():
             raise ValueError("Report already exists; choose a new path")
         cfg = load_config(args.config)
-        git_status = doctor()["git"]
+        tools_status = doctor()
+        git_status = tools_status["git"]
         if git_status["status"] != "ok":
             raise RuntimeError(git_status["error"])
         if args.mutations:
@@ -368,6 +379,7 @@ def main():
                 raise ValueError("--patch-dir requires --mutations")
             report = experiment(args.repo, cfg, args.baseline, args.candidate, args.trace_dir)
         report["git"] = git_status
+        report["toolchain"] = tools_status
         with report_path.open("x", encoding="utf-8") as f:
             json.dump(report, f, indent=2, allow_nan=False)
             f.write("\n")
