@@ -1,16 +1,17 @@
 """Configuration for opt-in GPU profiling, separate from primary timing."""
 import math
 from .objective import configure_objective
+from .frames import configure_frames
 
 def configure_gpu(cfg, command):
-    if not isinstance(cfg,dict) or set(cfg)-{"inventory","telemetry","dispatch","required","objective","biocompute"}:
+    if not isinstance(cfg,dict) or set(cfg)-{"inventory","telemetry","dispatch","required","objective","biocompute","frames"}:
         raise ValueError("Invalid GPU profiling configuration")
     if not cfg:
         return cfg
     for key,default in (("inventory",True),("required",True)):
         if type(cfg.setdefault(key,default)) is not bool:
             raise ValueError("GPU "+key+" must be boolean")
-    if not cfg["inventory"] and not any(k in cfg for k in ("telemetry","dispatch","biocompute")):
+    if not cfg["inventory"] and not any(k in cfg for k in ("telemetry","dispatch","biocompute","frames")):
         raise ValueError("GPU profiling requires at least one collector")
     if "telemetry" in cfg:
         t=cfg["telemetry"]
@@ -42,7 +43,7 @@ def configure_gpu(cfg, command):
         if type(n) is not int or not 1<=n<=100000:
             raise ValueError("Invalid minimum dispatch count")
     if "objective" in cfg:
-        if sum(k in cfg for k in ("dispatch","biocompute"))!=1 or not cfg["required"]:
+        if sum(k in cfg for k in ("dispatch","biocompute","frames"))!=1 or not cfg["required"]:
             raise ValueError("GPU objective requires exactly one mandatory timing source")
         configure_objective(cfg["objective"])
     if "dispatch" in cfg:
@@ -64,6 +65,8 @@ def configure_gpu(cfg, command):
         options=b.setdefault("options",{})
         if not isinstance(options,dict) or set(options)-{"fast_path","v22","deep_v22","fused_qkv","optimized","pooled","recompute"} or any(type(v) is not int or v not in (0,1) for v in options.values()):
             raise ValueError("BioCompute options must be supported binary feature switches")
+    if "frames" in cfg:
+        configure_frames(cfg["frames"],command)
     for collector in ("dispatch","biocompute"):
         if collector in cfg:
             for key in ("expected_vendor_id","expected_device_id","expected_driver_version","expected_api_version"):
