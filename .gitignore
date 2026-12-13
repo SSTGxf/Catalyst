@@ -4,3 +4,8 @@ __pycache__/
 build/
 report.json
 *-results.json
+
+gpu-build/
+CMakeCache.txt
+CMakeFiles/
+wall-probe.json
