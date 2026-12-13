@@ -2,7 +2,7 @@
 
 An experimental, evidence-driven software optimization engine.
 
-Catalyst v0.4.10 builds on isolated Git revision benchmarking with optional process telemetry, Python function profiling, call graphs and evidence-based optimization suggestions. Opt-in mutation search now generates constrained source variants in disposable clones and exports reviewable patches. Optional differential output, numerical, image, memory, repeated-workload and secondary regression gates reject incorrect candidates before timing. It does not claim to prove program equivalence.
+Catalyst v0.4.11 builds on isolated Git revision benchmarking with optional process telemetry, Python function profiling, call graphs and evidence-based optimization suggestions. Opt-in mutation search now generates constrained source variants in disposable clones and exports reviewable patches. Optional differential output, numerical, image, memory, repeated-workload and secondary regression gates reject incorrect candidates before timing. It does not claim to prove program equivalence.
 
 ## Quick start
 
@@ -113,7 +113,8 @@ Portable Git selection, actual commit/tree identity and declared snapshot proven
 - v0.4.0–0.4.3 — exact, numerical and visual differential validation (Windows/Linux CI passed)
 - v0.4.4–0.4.5 — memory diagnostics and stress/repeatability gates (Windows/Linux CI passed)
 - v0.4.6–0.4.9 — secondary regression workloads, unified acceptance policy, integration tests and BioCompute pilot template (CI passed; operator-reported physical baseline passed)
-- v0.4.10 — pilot stabilization (fresh verification pending)
+- v0.4.10 — pilot stabilization
+- v0.4.11 — Git invocation-path portability fix; name-sensitive wrapper regression test (verification pending)
 - v0.5 — GPU profiling and application metric adapters
 - v0.6+ — experimental search, hardware-specific tuning and persistent experiment ledger
 
