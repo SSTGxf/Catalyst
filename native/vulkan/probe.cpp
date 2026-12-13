@@ -140,7 +140,7 @@ int main(int argc,char** argv) {
         VkPipelineLayoutCreateInfo pli{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};pli.setLayoutCount=1;pli.pSetLayouts=&c.layout;
         check(vkCreatePipelineLayout(c.device,&pli,nullptr,&c.pipeline_layout),"vkCreatePipelineLayout");
         std::ifstream spv(argv[1],std::ios::binary|std::ios::ate);
-        auto length=spv.tellg();
+        const auto length=static_cast<std::streamoff>(spv.tellg());
         if(!spv || length<=0 || length>16*1024*1024 || length%4) throw std::runtime_error("Invalid SPIR-V");
         std::vector<uint32_t> code(static_cast<size_t>(length)/4);
         spv.seekg(0);spv.read(reinterpret_cast<char*>(code.data()),static_cast<std::streamsize>(length));
