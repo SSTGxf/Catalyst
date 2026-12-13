@@ -18,6 +18,16 @@ def render(report):
             lines.append("  " + reason)
     if report.get("comparison", {}).get("decision"):
         lines.append("Decision: " + report["comparison"]["decision"])
+    objective = report.get("gpu_objective")
+    if objective:
+        lines.append(f"GPU objective ({objective['source']}): {objective['decision']}")
+        if "time_reduction_percent" in objective:
+            lines.append(f"  GPU interval reduction: {objective['time_reduction_percent']:.2f}%")
+            lines.append(f"  Capture win fraction: {objective['win_fraction']:.1%}")
+        for reason in objective.get("reasons", []):
+            lines.append("  "+reason)
+        if "error" in objective:
+            lines.append("  "+objective["error"])
     for name, revision in report.get("revisions", {}).items():
         if revision.get("upstream"):
             upstream = revision["upstream"]
@@ -43,7 +53,7 @@ def render(report):
         gpu = p.get("gpu")
         if gpu:
             lines.append(f"  GPU evidence: {gpu['status']} (separate profile pass)")
-            for section in ("inventory","telemetry","dispatch"):
+            for section in ("inventory","telemetry","dispatch","biocompute"):
                 item=gpu.get(section)
                 if item:
                     lines.append(f"    {section}: {item['status']}")
@@ -58,6 +68,11 @@ def render(report):
                 lines.append(f"    Vulkan: {d['device']['name']}, {d['dispatch_count']} intervals")
                 for item in d["ranked_dispatches"][:5]:
                     lines.append(f"      {item['name']} {item['groups']}: median {item['median_ns']/1000:.3f} us ({item['count']} intervals)")
+            bio=gpu.get("biocompute",{})
+            if bio.get("status")=="ok":
+                lines.append(f"    BioCompute: {bio['training_tokens']} tokens, aggregate kernel intervals {bio['interval_sum_ns']/1e6:.3f} ms")
+                for item in bio["kernels"][:5]:
+                    lines.append(f"      kernel {item['kernel_id']}: {item['dispatch_count']} dispatches; {item['interval_sum_ns']/1e6:.3f} ms sum")
         native = p.get("windows")
         if native:
             lines.append(f"  native WPR: {native['status']} ({native['trace']})")
