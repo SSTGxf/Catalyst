@@ -20,7 +20,9 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         trace=Path(tmp)/"trace.json"
         subprocess.run([str(executable),str(shader),str(index),"8",str(trace)],check=True,timeout=90)
-        report=parse_trace(json.loads(trace.read_text(encoding="utf-8")),device["name"],8)
+        report=parse_trace(json.loads(trace.read_text(encoding="utf-8")),device["name"],6,2)
+        if any(r.get("work_items")!=65536 for r in report["dispatches"]):
+            raise RuntimeError("Probe changed logical work size")
         print(json.dumps(report,indent=2,allow_nan=False))
     return 0
 
