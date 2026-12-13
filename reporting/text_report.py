@@ -1,0 +1,15 @@
+"""Compact human-readable rendering of an experiment report."""
+def render(report):
+    lines = ["CATALYST " + report["catalyst_version"]]
+    for name, revision in report["revisions"].items():
+        lines.append(f"{name}: {revision['commit']} median={revision['median_seconds']:.6f}s")
+        p = revision.get("profiling", {})
+        telemetry = p.get("telemetry")
+        if telemetry:
+            lines.append(f"  telemetry: {telemetry['status']} ({telemetry['sample_count']} samples)")
+            lines.append(f"  sampled peak RSS sum: {telemetry['peak_sampled_rss_sum_bytes']} bytes")
+        for row in p.get("python", {}).get("functions", [])[:5]:
+            lines.append(f"  {row['self_share']:.1%} self: {row['function']} ({row['file']}:{row['line']})")
+        for finding in revision.get("analysis", {}).get("findings", []):
+            lines.append(f"  [{finding['priority']}] {finding['category']}: {finding['recommendation']}")
+    return "\n".join(lines)
