@@ -37,7 +37,8 @@ def main():
             "samples":5,"warmups":1,"timeout_seconds":180,"min_improvement_percent":5,
             "profiling":{"gpu":{"inventory":False,"required":True,
                 "dispatch":{"command":[exe,shader,adapter,"24","{gpu_trace}"],"expected_device":device["name"],
-                            "min_dispatches":20,"warmups_per_group":4},
+                            "min_dispatches":20,"warmups_per_group":4,
+                            **{"expected_"+k:device[k] for k in ("vendor_id","device_id","driver_version","api_version")}},
                 "objective":{"captures":args.captures,"min_improvement_percent":5,
                              "max_regression_percent":5,"max_relative_mad":.1,"min_win_fraction":.8}}}}
     manifest={"files":["native/vulkan/probe.comp"],"rules":["glsl_define"],"max_candidates":args.candidates,
