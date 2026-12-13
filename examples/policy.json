@@ -1,0 +1,65 @@
+{
+  "build": [],
+  "test": [
+    [
+      "{python}",
+      "examples/reliability_workload.py",
+      "output"
+    ]
+  ],
+  "benchmark": [
+    "{python}",
+    "examples/reliability_workload.py",
+    "output"
+  ],
+  "samples": 5,
+  "warmups": 1,
+  "timeout_seconds": 30,
+  "validation": [
+    {
+      "name": "output",
+      "kind": "exact",
+      "command": [
+        "{python}",
+        "examples/reliability_workload.py",
+        "output"
+      ]
+    }
+  ],
+  "regression_checks": [
+    {
+      "name": "throughput",
+      "kind": "json",
+      "metric": "throughput",
+      "direction": "higher",
+      "command": [
+        "{python}",
+        "examples/regression_workload.py"
+      ],
+      "samples": 3,
+      "warmups": 0,
+      "max_regression_percent": 0,
+      "limit": 100,
+      "max_relative_mad": 0
+    },
+    {
+      "name": "errors",
+      "kind": "json",
+      "metric": "errors",
+      "direction": "lower",
+      "command": [
+        "{python}",
+        "examples/regression_workload.py"
+      ],
+      "samples": 3,
+      "warmups": 0,
+      "limit": 0
+    }
+  ],
+  "acceptance": {
+    "required_groups": [
+      "differential",
+      "regression"
+    ]
+  }
+}
