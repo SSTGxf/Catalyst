@@ -2,7 +2,7 @@
 
 An experimental, evidence-driven software optimization engine.
 
-Catalyst v0.4.3 builds on isolated Git revision benchmarking with optional process telemetry, Python function profiling, call graphs and evidence-based optimization suggestions. Opt-in mutation search now generates constrained source variants in disposable clones and exports reviewable patches. Optional differential output, numerical and image validation gates reject incorrect candidates before timing. It does not claim to prove program equivalence.
+Catalyst v0.4.5 builds on isolated Git revision benchmarking with optional process telemetry, Python function profiling, call graphs and evidence-based optimization suggestions. Opt-in mutation search now generates constrained source variants in disposable clones and exports reviewable patches. Optional differential output, numerical, image, memory and repeated-workload validation gates reject incorrect candidates before timing. It does not claim to prove program equivalence.
 
 ## Quick start
 
@@ -78,14 +78,24 @@ python catalyst.py --repo . --config examples/validation.json --baseline HEAD --
 
 Optional mandatory validation cases compare byte-exact outputs, structured JSON numeric values (absolute/relative tolerance), and single-frame RGB/RGBA PNG images (pixel tolerance and changed-pixel fraction). Cases run separately before benchmarking in each isolated revision. Failures and missing artifacts prevent candidate patch recommendations. Without configured cases, legacy test-only behavior remains. See [validation documentation](docs/v0.4.md).
 
+## Memory integrity and repeatability (v0.4.5)
+
+```powershell
+python -m pip install -r requirements-profile.txt -r requirements-validation.txt
+python catalyst.py --repo . --config examples/reliability.json --baseline HEAD --candidate HEAD --report reliability-results.json --text
+```
+
+Configure separate sanitizer builds and positive controls, sampled RSS or Python allocation budgets, and repeated exact/numeric/image output checks. Required failures reject candidates before timing, including during confirmation. See [memory and stress validation](docs/reliability.md).
+
 ## Roadmap
 
 - v0.1 — isolated builds, tests, repeated wall-clock benchmarks and JSON reports
 - v0.2.0–0.2.4 — profiling adapters, telemetry, Python hotspots, thread activity and advisory reports (implemented; verification pending)
 - v0.2.5–0.2.6 — native Windows profiling and release validation
 - v0.3 — constrained source mutation, isolated experiments, confirmation and patch export (Windows/Linux CI passed)
-- v0.4.0–0.4.3 — exact, numerical and visual differential validation (implemented; CI verification pending)
-- v0.4.4–0.4.8 — memory diagnostics, stress testing, regression gates and stabilization
+- v0.4.0–0.4.3 — exact, numerical and visual differential validation (Windows/Linux CI passed)
+- v0.4.4–0.4.5 — memory diagnostics and stress/repeatability gates (implemented; CI verification pending)
+- v0.4.6–0.4.8 — expanded regression gates and stabilization
 - v0.5 — GPU profiling and application metric adapters
 - v0.6+ — experimental search, hardware-specific tuning and persistent experiment ledger
 
