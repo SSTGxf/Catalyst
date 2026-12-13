@@ -2,7 +2,7 @@
 
 An experimental, evidence-driven software optimization engine.
 
-Catalyst v0.3.0 builds on isolated Git revision benchmarking with optional process telemetry, Python function profiling, call graphs and evidence-based optimization suggestions. Opt-in mutation search now generates constrained source variants in disposable clones and exports reviewable patches. It does not claim to prove program equivalence.
+Catalyst v0.4.3 builds on isolated Git revision benchmarking with optional process telemetry, Python function profiling, call graphs and evidence-based optimization suggestions. Opt-in mutation search now generates constrained source variants in disposable clones and exports reviewable patches. Optional differential output, numerical and image validation gates reject incorrect candidates before timing. It does not claim to prove program equivalence.
 
 ## Quick start
 
@@ -59,7 +59,7 @@ Add this optional object to an existing experiment configuration:
 
 Native C/C++ applications can use process telemetry and opt-in WPR sampled CPU capture. See [native Windows setup](docs/windows-profiling.md) for persistent ETL artifacts and configurable WPA CSV attribution. Python function timing and process sampling are collected in separate runs after baseline timing. Reports include function-level self/cumulative time, caller/callee relationships, sampled RSS, observed CPU activity, thread distribution, measurement variation and evidence-linked suggestions. These observations are not proof of bottleneck causality. See [v0.2 scope and limitations](docs/v0.2.md).
 
-**Verification:** The repository has been renamed to Catalyst to remove the Windows checkout blocker; fresh CI verification is required. The v0.2.4 Linux CI matrix passed on Python 3.10 and 3.12. v0.2.6 and live native tracing still require verification; no verified stable release is claimed yet.
+**Verification:** v0.3 passed the Windows and Linux CI matrix on Python 3.10 and 3.12 after the repository rename. Live native WPR tracing remains unverified.
 
 ## Mutation search (v0.3.0)
 
@@ -69,13 +69,23 @@ python catalyst.py --repo . --config examples/mutation-benchmark.json --mutation
 
 The mutation engine generates variants at explicitly marked C/C++ loops (Clang/GCC unroll hints) and canonical Python range sums. Each candidate must pass configured tests, exceed timing and stability thresholds, and reproduce its improvement before a patch is exported for manual review. It never pushes changes to the target repository. See [mutation design and usage](docs/v0.3.md).
 
+## Correctness validation (v0.4.3)
+
+```powershell
+python -m pip install -r requirements-validation.txt
+python catalyst.py --repo . --config examples/validation.json --baseline HEAD --candidate HEAD --report validation-results.json --text
+```
+
+Optional mandatory validation cases compare byte-exact outputs, structured JSON numeric values (absolute/relative tolerance), and single-frame RGB/RGBA PNG images (pixel tolerance and changed-pixel fraction). Cases run separately before benchmarking in each isolated revision. Failures and missing artifacts prevent candidate patch recommendations. Without configured cases, legacy test-only behavior remains. See [validation documentation](docs/v0.4.md).
+
 ## Roadmap
 
 - v0.1 — isolated builds, tests, repeated wall-clock benchmarks and JSON reports
 - v0.2.0–0.2.4 — profiling adapters, telemetry, Python hotspots, thread activity and advisory reports (implemented; verification pending)
 - v0.2.5–0.2.6 — native Windows profiling and release validation
-- v0.3 — constrained source mutation, isolated experiments, confirmation and patch export (implemented; CI verification pending)
-- v0.4 — stronger correctness and regression gates
+- v0.3 — constrained source mutation, isolated experiments, confirmation and patch export (Windows/Linux CI passed)
+- v0.4.0–0.4.3 — exact, numerical and visual differential validation (implemented; CI verification pending)
+- v0.4.4–0.4.8 — memory diagnostics, stress testing, regression gates and stabilization
 - v0.5 — GPU profiling and application metric adapters
 - v0.6+ — experimental search, hardware-specific tuning and persistent experiment ledger
 
