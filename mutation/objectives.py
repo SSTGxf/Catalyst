@@ -99,12 +99,13 @@ def measure(report,manifest,baseline_only=False):
     return {"metrics":result,"reasons":reasons,"status":"failed" if reasons else "passed"}
 
 def conservative_vector(row,manifest):
-    a,b=row["initial"],row["confirmation"]
-    vector={"primary":min(a["time_reduction_percent"],b["time_reduction_percent"])}
+    phases=[row["initial"],row["confirmation"]]
+    if row.get("finalist",{}).get("decision")=="promising":
+        phases.append(row["finalist"])
+    vector={"primary":min(p["time_reduction_percent"] for p in phases)}
     for s in manifest.get("objectives",[]):
         k=s["name"]
-        vector[k]=min(a["secondary_objectives"]["metrics"][k]["improvement_percent"],
-                      b["secondary_objectives"]["metrics"][k]["improvement_percent"])
+        vector[k]=min(p["secondary_objectives"]["metrics"][k]["improvement_percent"] for p in phases)
     return vector
 
 def utility(vector,manifest):
