@@ -104,6 +104,9 @@ def collect_biocompute(cfg,cwd,timeout):
             log.seek(0)
             raw=log.read(16*1024*1024+1)
     report=parse_log(raw.decode("utf-8",errors="strict"),cfg)
+    for key in ("vendor_id","device_id","driver_version","api_version"):
+        if "expected_"+key in cfg and report["device"][key]!=cfg["expected_"+key]:
+            raise ValueError("Unexpected BioCompute "+key)
     report["log_sha256"]=hashlib.sha256(raw).hexdigest()
     report["options"]=selected
     return report
