@@ -2,7 +2,7 @@
 
 An experimental, evidence-driven software optimization engine.
 
-Catalyst v0.2.6 builds on isolated Git revision benchmarking with optional process telemetry, Python function profiling, call graphs and evidence-based optimization suggestions. It does not yet modify source code or claim to prove program equivalence.
+Catalyst v0.3.0 builds on isolated Git revision benchmarking with optional process telemetry, Python function profiling, call graphs and evidence-based optimization suggestions. Opt-in mutation search now generates constrained source variants in disposable clones and exports reviewable patches. It does not claim to prove program equivalence.
 
 ## Quick start
 
@@ -40,7 +40,7 @@ The CMake example is illustrative; configure commands for the actual project. Pa
 
 Each revision is resolved to a commit SHA, built and tested in a separate temporary Git worktree. Benchmark samples alternate revision order to reduce drift. Reports contain raw wall-clock samples, median, median absolute deviation, revision identity, settings and host metadata. Failed builds, correctness tests and benchmark processes abort the experiment. A candidate is never merged or modified automatically.
 
-A performance signal is descriptive, not statistical proof. Keep conditions stable, use representative tests and reproduce results before accepting changes. Startup overhead is included. GPU timing, application-specific metrics and automatic transformations are future work.
+A performance signal is descriptive, not statistical proof. Keep conditions stable, use representative tests and reproduce results before accepting changes. Startup overhead is included. GPU timing and application-specific metrics remain future work.
 
 **Security:** only run trusted repositories and configurations. Commands execute with your account's privileges; Git worktrees provide filesystem separation, not a security sandbox. No automatic network access restrictions or subprocess-tree containment are promised.
 
@@ -61,12 +61,20 @@ Native C/C++ applications can use process telemetry and opt-in WPR sampled CPU c
 
 **Verification:** Windows CI checkout is blocked by the repository's trailing dot; rename it to Catalyst. The v0.2.4 Linux CI matrix passed on Python 3.10 and 3.12. v0.2.6 and live native tracing still require verification; no verified stable release is claimed yet.
 
+## Mutation search (v0.3.0)
+
+```powershell
+python catalyst.py --repo . --config examples/mutation-benchmark.json --mutations examples/mutations.json --patch-dir mutation-run --report mutation-results.json
+```
+
+The mutation engine generates variants at explicitly marked C/C++ loops (Clang/GCC unroll hints) and canonical Python range sums. Each candidate must pass configured tests, exceed timing and stability thresholds, and reproduce its improvement before a patch is exported for manual review. It never pushes changes to the target repository. See [mutation design and usage](docs/v0.3.md).
+
 ## Roadmap
 
 - v0.1 — isolated builds, tests, repeated wall-clock benchmarks and JSON reports
 - v0.2.0–0.2.4 — profiling adapters, telemetry, Python hotspots, thread activity and advisory reports (implemented; verification pending)
 - v0.2.5–0.2.6 — native Windows profiling and release validation
-- v0.3 — constrained source transformation candidates
+- v0.3 — constrained source mutation, isolated experiments, confirmation and patch export (implemented; CI verification pending)
 - v0.4 — stronger correctness and regression gates
 - v0.5 — GPU profiling and application metric adapters
 - v0.6+ — experimental search, hardware-specific tuning and persistent experiment ledger
