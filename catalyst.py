@@ -257,11 +257,11 @@ def experiment(repo, cfg, baseline, candidate, trace_dir=None):
                 measured["windows"] = WindowsProfiler(trace_dir / label, native.get("export")).collect(argv, paths[label], timeout)
             if prof.get("gpu"):
                 # A dedicated pass, never included in primary wall-clock samples.
-                dispatch_result = None
+                objective_results = {}
                 if gpu_objective is not None:
                     captures = gpu_objective["captures"].get(label, [])
-                    dispatch_result = captures[0] if captures else {"status":"error","error":"No completed objective capture"}
-                measured["gpu"] = collect_gpu(gpu_cfg, paths[label], timeout, dispatch_result)
+                    objective_results[gpu_objective["source"]] = captures[0] if captures else {"status":"error","error":"No completed objective capture"}
+                measured["gpu"] = collect_gpu(gpu_cfg, paths[label], timeout, objective_results)
             summary["profiling"] = measured
             summary["analysis"] = analyze(summary, measured.get("telemetry"), measured.get("python"), measured.get("windows"))
         report = {
@@ -309,7 +309,7 @@ def experiment(repo, cfg, baseline, candidate, trace_dir=None):
                 report["comparison"]["decision"] = "gpu_profile_failed"
             elif gpu_objective is not None:
                 decision = gpu_objective["decision"]
-                report["comparison"]["objective"] = "gpu_interval_sum"
+                report["comparison"]["objective"] = "biocompute_kernel_interval_sum" if gpu_objective["source"]=="biocompute" else "gpu_interval_sum"
                 # Wall timing policy, if configured, is an additional constraint.
                 if report["acceptance"]["timing"]["status"] == "failed":
                     report["comparison"]["decision"] = "timing_policy_failed"
@@ -369,7 +369,9 @@ def main():
             json.dump(report, f, indent=2, allow_nan=False)
             f.write("\n")
         print(render(report) if args.text else json.dumps(report, indent=2, allow_nan=False))
-        if report.get("validation", {}).get("status") == "failed" or report.get("gpu_profile_status") == "failed":
+        if (report.get("validation", {}).get("status") == "failed" or report.get("gpu_profile_status") == "failed"
+            or report.get("gpu_objective", {}).get("decision") == "gpu_correctness_failed"
+            or (args.candidate is None and report.get("gpu_objective", {}).get("decision") == "unstable")):
             return 2
     except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
         print(f"Catalyst failed: {exc}", file=sys.stderr)
