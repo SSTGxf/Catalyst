@@ -19,7 +19,9 @@ from profiling.base import resolve_argv
 from analysis.advisor import analyze
 from reporting.text_report import render
 
-VERSION = "0.2.6"
+from mutation.search import load_manifest, search
+
+VERSION = "0.3.0"
 
 def command(value):
     if not isinstance(value, list) or not value or any(
@@ -200,13 +202,24 @@ def main():
     parser.add_argument("--report", required=True, help="New output JSON path")
     parser.add_argument("--text", action="store_true", help="Print concise human-readable report")
     parser.add_argument("--trace-dir", help="New persistent directory for native WPR traces")
+    parser.add_argument("--mutations", help="Opt-in JSON mutation manifest")
+    parser.add_argument("--patch-dir", help="New directory for mutation results and review patches")
     args = parser.parse_args()
     try:
         report_path = Path(args.report)
         if report_path.exists():
             raise ValueError("Report already exists; choose a new path")
         cfg = load_config(args.config)
-        report = experiment(args.repo, cfg, args.baseline, args.candidate, args.trace_dir)
+        if args.mutations:
+            if not args.patch_dir or args.candidate is not None or args.trace_dir or args.text:
+                raise ValueError("Mutation mode requires --patch-dir and excludes --candidate, --trace-dir and --text")
+            manifest = load_manifest(args.mutations)
+            report = search(args.repo, cfg, args.baseline, manifest, args.patch_dir, run, experiment)
+            report["catalyst_version"] = VERSION
+        else:
+            if args.patch_dir:
+                raise ValueError("--patch-dir requires --mutations")
+            report = experiment(args.repo, cfg, args.baseline, args.candidate, args.trace_dir)
         with report_path.open("x", encoding="utf-8") as f:
             json.dump(report, f, indent=2, allow_nan=False)
             f.write("\n")
