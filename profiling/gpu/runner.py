@@ -6,15 +6,16 @@ from .telemetry import collect_telemetry
 from .analysis import analyze_dispatch
 from .biocompute import collect_biocompute
 
-def collect_gpu(cfg,cwd,timeout,dispatch_result=None):
+def collect_gpu(cfg,cwd,timeout,objective_results=None):
     result={"status":"ok","required":cfg.get("required",True)}
+    objective_results=objective_results or {}
     if cfg.get("inventory",True):
         result["inventory"]=inventory()
     for name,collector in (("telemetry",collect_telemetry),("dispatch",collect_dispatch),("biocompute",collect_biocompute)):
         if name not in cfg:
             continue
         try:
-            result[name]=dispatch_result if name=="dispatch" and dispatch_result is not None else collector(cfg[name],cwd,timeout)
+            result[name]=objective_results[name] if name in objective_results else collector(cfg[name],cwd,timeout)
             if result[name].get("status")!="ok":
                 result["status"]="error"
             elif name=="dispatch":
