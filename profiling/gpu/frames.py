@@ -38,43 +38,48 @@ def configure_frames(cfg,command):
 
 def parse_frames(stream,cfg):
     reader=csv.DictReader(stream)
-    required={"Application","ProcessID","SwapChainAddress","Runtime","TimeInSeconds","MsBetweenPresents","Dropped"}
-    if not reader.fieldnames or not required<=set(reader.fieldnames) or len(set(reader.fieldnames))!=len(reader.fieldnames):
+    required={"application","processid","swapchainaddress","runtime","timeinseconds","msbetweenpresents","dropped"}
+    fields=[k.strip().casefold() for k in (reader.fieldnames or [])]
+    fields=["runtime" if k=="presentruntime" else k for k in fields]
+    if not required<=set(fields) or len(set(fields))!=len(fields):
         raise ValueError("Expected PresentMon v1 CSV columns")
+    reader.fieldnames=fields
     frames=[]
     identities=set()
     previous=None
     first_time=None
     runtime=None
     for r in reader:
+        if None in r or any(r.get(k) is None for k in required):
+            raise ValueError("Malformed frame CSV row")
         if len(frames)>=210001:
             raise ValueError("Frame count exceeds limit")
-        if r["Application"].casefold()!=cfg["expected_process"].casefold():
+        if r["application"].casefold()!=cfg["expected_process"].casefold():
             raise ValueError("Unexpected process in PresentMon CSV")
-        pid=int(r["ProcessID"])
-        chain=r["SwapChainAddress"]
-        if pid<=0 or not chain or not r["Runtime"]:
+        pid=int(r["processid"])
+        chain=r["swapchainaddress"]
+        if pid<=0 or not chain or not r["runtime"]:
             raise ValueError("Missing frame identity")
-        identities.add((pid,chain,r["Runtime"]))
+        identities.add((pid,chain,r["runtime"]))
         if len(identities)!=1:
             raise ValueError("Multiple processes, runtimes or swapchains; select a single stream")
-        runtime=r["Runtime"]
+        runtime=r["runtime"]
         if cfg.get("expected_runtime") and runtime!=cfg["expected_runtime"]:
             raise ValueError("Unexpected presentation runtime")
-        t=float(r["TimeInSeconds"])
+        t=float(r["timeinseconds"])
         if not math.isfinite(t) or t<0 or (previous is not None and t<=previous):
             raise ValueError("Invalid or unordered frame timestamps")
         previous=t
         if first_time is None:
             first_time=t
-        dropped=r["Dropped"]
+        dropped=r["dropped"]
         if dropped not in ("0","1"):
             raise ValueError("Invalid dropped-frame flag")
         # First present has no prior interval in this capture. Exclude it explicitly.
         if not frames:
             frames.append({"time_seconds":t,"frame_ms":None,"dropped":dropped=="1"})
             continue
-        value=float(r["MsBetweenPresents"])
+        value=float(r["msbetweenpresents"])
         if not math.isfinite(value) or not 0<value<=600000:
             raise ValueError("Invalid frame interval")
         frames.append({"time_seconds":t,"frame_ms":value,"dropped":dropped=="1"})
