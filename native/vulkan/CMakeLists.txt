@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 3.24)
 project(catalyst_vk_probe LANGUAGES CXX)
 find_package(Vulkan REQUIRED COMPONENTS glslc)
 add_executable(catalyst_vk_probe probe.cpp)
