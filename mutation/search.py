@@ -127,7 +127,7 @@ def search(repo, cfg, baseline, manifest, output, run, experiment):
             sources[path]=data
         space=ParameterSpace(sources,manifest)
         scheduler=Scheduler(space)
-        if not gpu and any(e.rule.startswith("glsl_define_") for group in space.groups for e in group):
+        if not (gpu and ("dispatch" in gpu or "biocompute" in gpu or "frames" in gpu)) and any(e.rule.startswith("glsl_define_") for group in space.groups for e in group):
             raise ValueError("Shader mutations require GPU objective and correctness tests")
         plan={"space":space.describe(),"strategy":scheduler.strategy,"seed":manifest["seed"],"pool_count":scheduler.pool_count,
               "candidate_budget":manifest["max_candidates"],"host":host_profile()}
