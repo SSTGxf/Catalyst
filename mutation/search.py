@@ -358,6 +358,8 @@ def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=N
                     (output/row["patch"]).replace(rejected/row["patch"])
                     row["patch"]="rejected/"+row["patch"]
                 checkpoint()
+                if ledger:
+                    ledger.write(row["configuration_key"],row)
     ranked=rank_candidates(records,manifest)
     return {"schema_version": 5, "mode": "mutation_search", "baseline": sha,
             "baseline_measurements": baseline_report, "baseline_attempts":len(baseline_attempts), "manifest": manifest,
@@ -375,4 +377,5 @@ def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=N
             "limitations": ["Only marked source sites are transformed.",
                             "Configured tests do not establish program equivalence.",
                             "Wall-clock heuristics and repeat trials are not statistical proof.",
-                            "No candidate is merged or pushed; patches require manual review."]}
+                            "No candidate is merged or pushed; patches require manual review.",
+                            "Sign-test tails are descriptive and uncorrected for repeated candidate selection."]}
