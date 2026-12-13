@@ -1,0 +1,25 @@
+{
+  "build": [
+    [
+      "{python}",
+      "-m",
+      "py_compile",
+      "examples/workload.py"
+    ]
+  ],
+  "test": [
+    [
+      "{python}",
+      "examples/workload.py",
+      "--check"
+    ]
+  ],
+  "benchmark": [
+    "{python}",
+    "examples/workload.py"
+  ],
+  "warmups": 2,
+  "samples": 7,
+  "timeout_seconds": 30,
+  "min_improvement_percent": 5
+}
