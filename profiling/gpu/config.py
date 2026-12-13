@@ -15,7 +15,7 @@ def configure_gpu(cfg, command):
         raise ValueError("GPU profiling requires at least one collector")
     if "telemetry" in cfg:
         t=cfg["telemetry"]
-        if not isinstance(t,dict) or set(t)-{"backend","adapter","command","interval_seconds","min_samples"}:
+        if not isinstance(t,dict) or set(t)-{"backend","adapter","command","interval_seconds","min_samples","required"}:
             raise ValueError("Invalid GPU telemetry configuration")
         if t.get("backend") not in ("linux_amdgpu","windows_cim","nvidia_smi"):
             raise ValueError("Select linux_amdgpu, windows_cim or nvidia_smi")
@@ -23,6 +23,8 @@ def configure_gpu(cfg, command):
         if not isinstance(adapter,str) or not adapter or len(adapter)>128:
             raise ValueError("GPU telemetry requires explicit adapter identity")
         command(t.get("command"))
+        if type(t.setdefault("required",True)) is not bool:
+            raise ValueError("Telemetry required must be boolean")
         interval=t.setdefault("interval_seconds",.25)
         if type(interval) not in (int,float) or not math.isfinite(interval) or not .1<=interval<=10:
             raise ValueError("GPU sampling interval must be .1–10 seconds")
