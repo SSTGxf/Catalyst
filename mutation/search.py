@@ -13,6 +13,7 @@ from .composition import configure_composition, MAX_SOURCE_BYTES
 from .space import configure_search, ParameterSpace, Scheduler
 from .interactions import analyze_interactions
 from profiling.gpu.capabilities import host_profile
+from profiling.gpu.objective import objective_metric
 
 def load_manifest(path):
     data = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -58,7 +59,7 @@ def assess(report, manifest):
                 decision="unstable"
             elif g["win_fraction"]<manifest["min_win_fraction"]:
                 decision="not_improved"
-        return {"decision":decision,"metric":"biocompute_kernel_interval_sum" if g.get("source")=="biocompute" else "gpu_interval_sum",
+        return {"decision":decision,"metric":objective_metric(g),
                 "time_reduction_percent":g.get("time_reduction_percent"),
                 "win_fraction":g.get("win_fraction"),"speedup_ratio":g.get("speedup_ratio")}
     b = report["revisions"]["baseline"]
@@ -200,7 +201,7 @@ def search(repo, cfg, baseline, manifest, output, run, experiment):
                             "combined_candidates":sum(r["change_count"]>1 for r in records)},
             "ranked_review_candidates":ranked,
             "review_required": sum(r["decision"] == "review_required" for r in records),
-            "objective": ("biocompute_kernel_interval_sum" if "biocompute" in gpu else "gpu_interval_sum") if gpu else "process_wall_clock_seconds",
+            "objective": objective_metric(baseline_report["gpu_objective"]) if gpu else "process_wall_clock_seconds",
             "limitations": ["Only marked source sites are transformed.",
                             "Configured tests do not establish program equivalence.",
                             "Wall-clock heuristics and repeat trials are not statistical proof.",
