@@ -9,6 +9,7 @@ import sys
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT))
 from toolchain import cmake_doctor
+from profiling.gpu.capabilities import probe_constraints
 from git_tools import doctor as git_doctor
 
 def main():
@@ -50,6 +51,10 @@ def main():
     device=next((d for d in devices if d["index"]==args.adapter),None)
     if not device or not any(q["flags"]&2 and q["timestamp_valid_bits"] for q in device["queues"]):
         p.error("Selected device lacks timestamp-capable compute queue")
+    try:
+        constraints=probe_constraints(device)
+    except ValueError as exc:
+        p.error(str(exc))
     out=Path(args.output).absolute()
     out.mkdir(parents=True,exist_ok=False)
     exe="gpu-build/"+("Release/" if args.layout=="multi" else "")+"catalyst_vk_probe"+(".exe" if os.name=="nt" else "")
@@ -67,8 +72,9 @@ def main():
                 "objective":{"captures":args.captures,"min_improvement_percent":5,
                              "max_regression_percent":5,"max_relative_mad":.1,"min_win_fraction":.8}}}}
     manifest={"files":["native/vulkan/probe.comp"],"rules":["glsl_define"],"max_candidates":args.candidates,"max_changes":args.max_changes,
-              "max_relative_mad":.1,"min_win_fraction":.8,"strategy":args.strategy,"seed":args.seed}
-    for name,data in (("config.json",config),("manifest.json",manifest),("selected-device.json",device)):
+              "max_relative_mad":.1,"min_win_fraction":.8,"strategy":args.strategy,"seed":args.seed,"domains":constraints["domains"],
+              "exclude_combinations":constraints["exclude_combinations"]}
+    for name,data in (("config.json",config),("manifest.json",manifest),("selected-device.json",device),("capability-plan.json",constraints)):
         (out/name).write_text(json.dumps(data,indent=2)+"\n",encoding="utf-8")
     cmd=[sys.executable,str(repo/"catalyst.py"),"--repo",str(repo),"--config",str(out/"config.json"),
          "--baseline",args.baseline,"--mutations",str(out/"manifest.json"),
