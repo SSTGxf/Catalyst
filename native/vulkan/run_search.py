@@ -1,0 +1,55 @@
+"""Configure and launch a real Vulkan shader experiment on an explicitly selected device."""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--probe",required=True,help="Previously built native probe executable")
+    p.add_argument("--adapter",required=True,type=int)
+    p.add_argument("--output",required=True,help="New experiment directory")
+    p.add_argument("--baseline",default="HEAD")
+    p.add_argument("--candidates",type=int,default=6)
+    p.add_argument("--captures",type=int,default=5)
+    p.add_argument("--layout",choices=("single","multi"),default="multi" if os.name=="nt" else "single")
+    p.add_argument("--git",help="Optional absolute portable Git executable")
+    args=p.parse_args()
+    if not 1<=args.candidates<=6 or not 3<=args.captures<=20:
+        p.error("Candidates must be 1–6 and captures 3–20")
+    repo=Path(__file__).resolve().parents[2]
+    probe=Path(args.probe).absolute()
+    devices=json.loads(subprocess.check_output([str(probe),"--list"],text=True,timeout=30))["devices"]
+    device=next((d for d in devices if d["index"]==args.adapter),None)
+    if not device or not any(q["flags"]&2 and q["timestamp_valid_bits"] for q in device["queues"]):
+        p.error("Selected device lacks timestamp-capable compute queue")
+    out=Path(args.output).absolute()
+    out.mkdir(parents=True,exist_ok=False)
+    exe="gpu-build/"+("Release/" if args.layout=="multi" else "")+"catalyst_vk_probe"+(".exe" if os.name=="nt" else "")
+    shader="gpu-build/probe.spv"
+    adapter=str(args.adapter)
+    config={"build":[["cmake","-S","native/vulkan","-B","gpu-build","-DCMAKE_BUILD_TYPE=Release"],
+                     ["cmake","--build","gpu-build","--config","Release"]],
+            "test":[["{python}","native/vulkan/check_probe.py",exe,shader,adapter]],
+            "benchmark":[exe,shader,adapter,"16","wall-probe.json"],
+            "samples":5,"warmups":1,"timeout_seconds":180,"min_improvement_percent":5,
+            "profiling":{"gpu":{"inventory":False,"required":True,
+                "dispatch":{"command":[exe,shader,adapter,"24","{gpu_trace}"],"expected_device":device["name"],
+                            "min_dispatches":20,"warmups_per_group":4},
+                "objective":{"captures":args.captures,"min_improvement_percent":5,
+                             "max_regression_percent":5,"max_relative_mad":.1,"min_win_fraction":.8}}}}
+    manifest={"files":["native/vulkan/probe.comp"],"rules":["glsl_define"],"max_candidates":args.candidates,
+              "max_relative_mad":.1,"min_win_fraction":.8}
+    for name,data in (("config.json",config),("manifest.json",manifest),("selected-device.json",device)):
+        (out/name).write_text(json.dumps(data,indent=2)+"\n",encoding="utf-8")
+    cmd=[sys.executable,str(repo/"catalyst.py"),"--repo",str(repo),"--config",str(out/"config.json"),
+         "--baseline",args.baseline,"--mutations",str(out/"manifest.json"),
+         "--patch-dir",str(out/"patches"),"--report",str(out/"results.json")]
+    if args.git:
+        cmd.extend(["--git",args.git])
+    return subprocess.run(cmd,cwd=repo).returncode
+
+if __name__=="__main__":
+    raise SystemExit(main())
