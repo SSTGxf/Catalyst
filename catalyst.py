@@ -14,10 +14,12 @@ import time
 
 from profiling.telemetry import TelemetryProfiler, hardware
 from profiling.python import PythonProfiler
+from profiling.windows import WindowsProfiler
+from profiling.base import resolve_argv
 from analysis.advisor import analyze
 from reporting.text_report import render
 
-VERSION = "0.2.4"
+VERSION = "0.2.6"
 
 def command(value):
     if not isinstance(value, list) or not value or any(
@@ -50,7 +52,7 @@ def load_config(path):
     if type(threshold) not in (int, float) or not math.isfinite(threshold) or not 0 <= threshold < 100:
         raise ValueError("min_improvement_percent must be in [0, 100)")
     prof = cfg.setdefault("profiling", {})
-    if not isinstance(prof, dict) or set(prof) - {"telemetry", "python", "interval_seconds", "command"}:
+    if not isinstance(prof, dict) or set(prof) - {"telemetry", "python", "interval_seconds", "command", "windows"}:
         raise ValueError("Invalid profiling configuration")
     for key in ("telemetry", "python"):
         if type(prof.setdefault(key, False)) is not bool:
@@ -60,15 +62,32 @@ def load_config(path):
         raise ValueError("profiling.interval_seconds must be between 0.01 and 10")
     if "command" in prof:
         command(prof["command"])
+    native = prof.get("windows")
+    if native is not None:
+        if not isinstance(native, dict) or set(native) - {"export"}:
+            raise ValueError("profiling.windows must be an object with optional export")
+        if "export" in native:
+            exp = native["export"]
+            if not isinstance(exp, dict) or set(exp) != {"profile", "csv_name", "columns"}:
+                raise ValueError("windows.export requires profile, csv_name and columns")
+            if not isinstance(exp["profile"], str) or not exp["profile"]:
+                raise ValueError("windows.export.profile must be a path")
+            profile = Path(exp["profile"])
+            if not profile.is_absolute():
+                profile = Path(path).resolve().parent / profile
+            if not profile.is_file():
+                raise ValueError("WPA profile not found")
+            exp["profile"] = str(profile.resolve())
+            name = exp["csv_name"]
+            if not isinstance(name, str) or not name.lower().endswith(".csv") or "/" in name or "\\" in name or ":" in name:
+                raise ValueError("csv_name must be a plain CSV filename")
+            cols = exp["columns"]
+            if not isinstance(cols, dict) or set(cols) != {"pid", "module", "function", "weight"} or any(not isinstance(v, str) or not v for v in cols.values()) or len(set(cols.values())) != 4:
+                raise ValueError("Specify four distinct WPA CSV column names")
     return cfg
 
 def run(argv, cwd, timeout, capture=False):
-    argv = [sys.executable if x == "{python}" else x for x in argv]
-    # Resolve explicit relative executable paths against the checkout (Windows
-    # CreateProcess does not reliably use cwd for executable resolution).
-    executable = Path(argv[0])
-    if not executable.is_absolute() and ("/" in argv[0] or "\\" in argv[0]):
-        argv[0] = str((Path(cwd) / executable).resolve())
+    argv = resolve_argv(argv, cwd)
     start = time.perf_counter_ns()
     # Disk-backed output avoids unbounded RAM consumption from noisy builds.
     with tempfile.TemporaryFile() as out:
@@ -102,8 +121,14 @@ def compare(baseline, candidate, threshold, validated):
             "decision": "review_required" if validated else "unvalidated",
             "min_improvement_percent": threshold}
 
-def experiment(repo, cfg, baseline, candidate):
+def experiment(repo, cfg, baseline, candidate, trace_dir=None):
     timeout = cfg["timeout_seconds"]
+    native = cfg.get("profiling", {}).get("windows")
+    if native is not None and (platform.system() != "Windows" or trace_dir is None):
+        raise ValueError("Native profiling requires Windows and --trace-dir")
+    if native is not None:
+        trace_dir = Path(trace_dir).resolve()
+        trace_dir.mkdir(parents=True, exist_ok=False)
     local = Path(repo).expanduser()
     if local.exists():
         repo = str(local.resolve())
@@ -146,8 +171,10 @@ def experiment(repo, cfg, baseline, candidate):
                 measured["telemetry"] = TelemetryProfiler(prof.get("interval_seconds", .05)).collect(argv, paths[label], timeout)
             if prof.get("python"):
                 measured["python"] = PythonProfiler().collect(argv, paths[label], timeout)
+            if native is not None:
+                measured["windows"] = WindowsProfiler(trace_dir / label, native.get("export")).collect(argv, paths[label], timeout)
             summary["profiling"] = measured
-            summary["analysis"] = analyze(summary, measured.get("telemetry"), measured.get("python"))
+            summary["analysis"] = analyze(summary, measured.get("telemetry"), measured.get("python"), measured.get("windows"))
         report = {
             "schema_version": 2, "catalyst_version": VERSION,
             "created_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
@@ -172,13 +199,14 @@ def main():
     parser.add_argument("--candidate")
     parser.add_argument("--report", required=True, help="New output JSON path")
     parser.add_argument("--text", action="store_true", help="Print concise human-readable report")
+    parser.add_argument("--trace-dir", help="New persistent directory for native WPR traces")
     args = parser.parse_args()
     try:
         report_path = Path(args.report)
         if report_path.exists():
             raise ValueError("Report already exists; choose a new path")
         cfg = load_config(args.config)
-        report = experiment(args.repo, cfg, args.baseline, args.candidate)
+        report = experiment(args.repo, cfg, args.baseline, args.candidate, args.trace_dir)
         with report_path.open("x", encoding="utf-8") as f:
             json.dump(report, f, indent=2, allow_nan=False)
             f.write("\n")
