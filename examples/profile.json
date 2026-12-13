@@ -1,0 +1,22 @@
+{
+  "build": [],
+  "test": [
+    [
+      "{python}",
+      "examples/workload.py",
+      "--check"
+    ]
+  ],
+  "benchmark": [
+    "{python}",
+    "examples/profile_workload.py"
+  ],
+  "warmups": 1,
+  "samples": 5,
+  "timeout_seconds": 30,
+  "profiling": {
+    "telemetry": true,
+    "python": true,
+    "interval_seconds": 0.02
+  }
+}
