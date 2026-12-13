@@ -18,6 +18,13 @@ from profiling.gpu.objective import objective_metric
 from .objectives import configure_objectives, validate_sources, measure, rank_candidates, conservative_vector, utility
 from .history import configure_history, Ledger, scope_key, candidate_key
 
+def configure_timing_policy(manifest):
+    for key, default, low, high in (("max_relative_mad", .05, 0, 1), ("min_win_fraction", .8, .5, 1)):
+        v = manifest.setdefault(key, default)
+        if type(v) not in (int, float) or not math.isfinite(v) or not low <= v <= high:
+            raise ValueError(f"Invalid {key}")
+    return manifest
+
 def load_manifest(path):
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     if not isinstance(data, dict) or set(data) - {"files", "rules", "max_candidates", "max_relative_mad", "min_win_fraction", "max_changes", "strategy", "seed", "pool_size", "domains", "exclude_combinations", "baseline_retries", "objectives", "primary_weight", "history", "max_experiments", "max_wall_seconds"}:
@@ -36,10 +43,7 @@ def load_manifest(path):
     limit = data.setdefault("max_candidates", 12)
     if type(limit) is not int or not 1 <= limit <= 100:
         raise ValueError("max_candidates must be an integer from 1 to 100")
-    for key, default, low, high in (("max_relative_mad", .05, 0, 1), ("min_win_fraction", .8, .5, 1)):
-        v = data.setdefault(key, default)
-        if type(v) not in (int, float) or not math.isfinite(v) or not low <= v <= high:
-            raise ValueError(f"Invalid {key}")
+    configure_timing_policy(data)
     configure_composition(data)
     configure_search(data)
     configure_objectives(data)
@@ -87,9 +91,12 @@ def _assess_primary(report, manifest):
             "time_reduction_percent": report["comparison"]["time_reduction_percent"]}
 
 def assess(report,manifest):
+    # Public assessment also accepts partial manifests; never mutate caller input.
+    manifest=configure_timing_policy(dict(manifest))
     row=_assess_primary(report,manifest)
-    row["history_stable"]=(row.get("max_relative_mad",1)<=manifest["max_relative_mad"]
-                           and row["decision"] in ("promising","not_improved"))
+    row["history_stable"]=(row["decision"] in ("promising","not_improved")
+                           and "max_relative_mad" in row
+                           and row["max_relative_mad"]<=manifest["max_relative_mad"])
     if row["decision"]=="promising" and manifest.get("objectives"):
         row["secondary_objectives"]=measure(report,manifest)
         if row["secondary_objectives"]["status"]!="passed":
@@ -97,6 +104,7 @@ def assess(report,manifest):
     return row
 
 def search(repo, cfg, baseline, manifest, output, run, experiment):
+    configure_timing_policy(manifest)
     depth=configure_composition(manifest)
     configure_search(manifest)
     configure_objectives(manifest)
