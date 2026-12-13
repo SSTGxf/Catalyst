@@ -33,7 +33,7 @@ def read_git(repo,*args,limit=MAX_TREE_BYTES):
 
 def tree(repo,ref):
     sha=read_git(repo,"rev-parse","--verify","--end-of-options",ref+"^{commit}",limit=128).decode().strip()
-    raw=read_git(repo,"ls-tree","-r","-l","-z",sha)
+    raw=read_git(repo,"ls-tree","--full-tree","-r","-l","-z",sha)
     result={}
     ignored=0
     for item in raw.split(b"\0"):
@@ -93,6 +93,7 @@ def discover(repo,baseline="HEAD",benchmark=None,build_system=None,compiler_cach
     repo=Path(repo).expanduser().resolve()
     if not repo.is_dir():
         raise ValueError("Discovery requires a local Git repository")
+    repo=Path(read_git(repo,"rev-parse","--show-toplevel",limit=8192).decode("utf-8").strip())
     sha,entries,ignored=tree(repo,baseline)
     paths=sorted(entries)
     languages=Counter(LANGUAGES[PurePosixPath(p).suffix.lower()] for p in paths if PurePosixPath(p).suffix.lower() in LANGUAGES)
@@ -206,14 +207,13 @@ def discover(repo,baseline="HEAD",benchmark=None,build_system=None,compiler_cach
     if ".catalyst/experiment.json" in scanned and not benchmark and not build_system:
         try:
             obj=json.loads(txt(".catalyst/experiment.json"))
-            from catalyst import command
+            from catalyst import load_config
             if not isinstance(obj,dict) or not obj.get("test"):
                 raise ValueError("Explicit descriptor requires correctness tests")
-            command(obj.get("benchmark"))
-            for stage in ("build","test"):
-                for argv in obj.get(stage,[]):
-                    command(argv)
-            config=obj
+            with tempfile.TemporaryDirectory(prefix="catalyst-discovery-") as td:
+                descriptor=Path(td)/"experiment.json"
+                descriptor.write_text(json.dumps(obj),encoding="utf-8")
+                config=load_config(descriptor)
         except (ValueError,TypeError) as exc:
             blockers.append("Invalid explicit descriptor: "+str(exc))
     else:
@@ -248,10 +248,10 @@ def discover(repo,baseline="HEAD",benchmark=None,build_system=None,compiler_cach
     if files and config:
         manifest={"files":files,"rules":rules,"domains":domains,"max_changes":2 if len(domains)>1 else 1,
                   "max_candidates":min(12,len(approved) if len(domains)==1 else 12),"strategy":"adaptive",
-                  "max_relative_mad":.1,"min_win_fraction":.8}
+                  "max_relative_mad":.1,"min_win_fraction":.8,"progressive_depth":True}
         if profile:
             from .hotspots import map_hotspots
-            manifest["site_priorities"]=map_hotspots(profile,sha,approved)
+            manifest["site_priorities"]=map_hotspots(profile,sha,[m for m in approved if m["path"] in files])
     if not approved:
         blockers.append("No eligible marked mutation sites; review static suggestions and add explicit opt-in markers")
     return {"schema_version":1,"baseline":sha,"source":"committed_git_tree","review_required":True,
