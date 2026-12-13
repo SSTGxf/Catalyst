@@ -3,10 +3,11 @@ import math
 import statistics
 import subprocess
 from .dispatch import collect_dispatch
+from .biocompute import collect_biocompute
 
 def configure_objective(p):
     allowed={"captures","min_improvement_percent","max_regression_percent","max_relative_mad",
-             "min_win_fraction","max_wall_regression_percent"}
+             "min_win_fraction","max_wall_regression_percent","loss_atol","loss_rtol"}
     if not isinstance(p,dict) or set(p)-allowed:
         raise ValueError("Invalid GPU objective")
     captures=p.setdefault("captures",5)
@@ -23,6 +24,10 @@ def configure_objective(p):
         v=p["max_wall_regression_percent"]
         if type(v) not in (int,float) or not math.isfinite(v) or not 0<=v<=1000:
             raise ValueError("Invalid wall regression limit")
+    for key,default in (("loss_atol",1e-5),("loss_rtol",1e-4)):
+        v=p.setdefault(key,default)
+        if type(v) not in (float,int) or not math.isfinite(v) or not 0<=v<=1:
+            raise ValueError("Invalid GPU objective "+key)
     return p
 
 def workload_signature(trace):
@@ -51,22 +56,49 @@ def stats(values):
     return {"samples_ns":values,"median_ns":med,
             "relative_mad":statistics.median(abs(x-med) for x in values)/med}
 
-def evaluate(captures,policy):
+def aggregate_signature(trace):
+    counts={(str(r["kernel_id"]),trace["training_tokens"]):r["dispatch_count"] for r in trace["kernels"]}
+    totals={(str(r["kernel_id"]),trace["training_tokens"]):r["interval_sum_ns"] for r in trace["kernels"]}
+    return counts,totals
+
+def aggregate_identity(trace):
+    d=trace["device"]
+    return tuple(d[k] for k in ("name","vendor_id","device_id","driver_version","api_version","timestamp_valid_bits"))
+
+def losses(trace):
+    return [trace["initial_loss"],*[r["loss"] for r in trace["steps"]],trace["final_loss"]]
+
+def evaluate(captures,policy,source="dispatch"):
+    sig_fn=workload_signature if source=="dispatch" else aggregate_signature
+    id_fn=identity if source=="dispatch" else aggregate_identity
     all_traces=[t for traces in captures.values() for t in traces]
     if not all_traces or any(len(v)!=policy["captures"] for v in captures.values()):
         raise ValueError("Incomplete GPU capture series")
-    ids=identity(all_traces[0])
-    signature,_=workload_signature(all_traces[0])
+    ids=id_fn(all_traces[0])
+    signature,_=sig_fn(all_traces[0])
+    reference_losses=losses(all_traces[0]) if source=="biocompute" else None
+    loss_failures=[]
+    sequence=[(r["name"],r["work_items"]) for r in sorted(all_traces[0].get("dispatches",[]),key=lambda r:r["sequence"]) if not r["warmup"]] if source=="dispatch" else None
     metrics={}
     for label,traces in captures.items():
         values=[]
         groups={key:[] for key in signature}
         for trace in traces:
-            if identity(trace)!=ids:
+            if id_fn(trace)!=ids:
                 raise ValueError("GPU device, driver or queue identity changed")
-            sig,totals=workload_signature(trace)
+            sig,totals=sig_fn(trace)
             if sig!=signature:
                 raise ValueError("Logical dispatch workload/count differs")
+            if sequence is not None:
+                current=[(r["name"],r["work_items"]) for r in sorted(trace["dispatches"],key=lambda r:r["sequence"]) if not r["warmup"]]
+                if current!=sequence:
+                    raise ValueError("Logical dispatch sequence differs")
+            if reference_losses is not None:
+                current=losses(trace)
+                if len(current)!=len(reference_losses) or any(
+                    abs(y-x)>policy["loss_atol"]+policy["loss_rtol"]*abs(x)
+                    for x,y in zip(reference_losses,current)):
+                    loss_failures.append({"revision":label,"capture":len(values)+1})
             values.append(sum(totals.values()))
             for key,v in totals.items():
                 groups[key].append(v)
@@ -77,8 +109,10 @@ def evaluate(captures,policy):
         if m["total"]["relative_mad"]>policy["max_relative_mad"] or any(
             g["relative_mad"]>policy["max_relative_mad"] for g in m["groups"]):
             reasons.append(label+": unstable GPU capture series")
-    result={"status":"ok","decision":"unstable" if reasons else "baseline_only",
-            "metrics":metrics,"reasons":reasons,"captures":captures}
+    if loss_failures:
+        reasons.append("BioCompute loss differs from baseline within configured tolerance check")
+    result={"status":"ok","source":source,"decision":"gpu_correctness_failed" if loss_failures else "unstable" if reasons else "baseline_only",
+            "metrics":metrics,"reasons":reasons,"loss_failures":loss_failures,"captures":captures}
     if "candidate" not in metrics:
         return result
     b,c=metrics["baseline"],metrics["candidate"]
@@ -89,7 +123,7 @@ def evaluate(captures,policy):
         regression=100*(y["median_ns"]/x["median_ns"]-1)
         if regression>policy["max_regression_percent"]:
             regressions.append({"name":x["name"],"work_items":x["work_items"],"regression_percent":regression})
-    decision=("unstable" if reasons else "gpu_regression" if regressions else
+    decision=("gpu_correctness_failed" if loss_failures else "unstable" if reasons else "gpu_regression" if regressions else
               "promising" if reduction>0 and reduction>=policy["min_improvement_percent"]
               and wins>=policy["min_win_fraction"] else "not_improved")
     result.update(decision=decision,time_reduction_percent=reduction,
@@ -97,16 +131,18 @@ def evaluate(captures,policy):
                   win_fraction=wins,regressions=regressions)
     return result
 
-def collect_objective(cfg,paths,timeout,collector=collect_dispatch):
+def collect_objective(cfg,paths,timeout,collector=None):
+    source="dispatch" if "dispatch" in cfg else "biocompute"
+    collector=collector or (collect_dispatch if source=="dispatch" else collect_biocompute)
     captures={label:[] for label in paths}
     try:
         for i in range(cfg["objective"]["captures"]):
             labels=list(paths)
             for label in labels if i%2==0 else reversed(labels):
-                captures[label].append(collector(cfg["dispatch"],paths[label],timeout))
-        return evaluate(captures,cfg["objective"])
+                captures[label].append(collector(cfg[source],paths[label],timeout))
+        return evaluate(captures,cfg["objective"],source)
     except (OSError,ValueError,RuntimeError,KeyError,TypeError,OverflowError,RecursionError,subprocess.SubprocessError) as exc:
-        return {"status":"error","decision":"gpu_profile_failed","error":str(exc)[-4096:],"captures":captures}
+        return {"status":"error","source":source,"decision":"gpu_profile_failed","error":str(exc)[-4096:],"captures":captures}
 
 def apply_wall_guard(result,policy,summaries):
     if result["decision"]=="promising" and "max_wall_regression_percent" in policy:
