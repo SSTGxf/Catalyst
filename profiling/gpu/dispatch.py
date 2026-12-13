@@ -5,6 +5,7 @@ import statistics
 from pathlib import Path
 import tempfile
 from profiling.base import resolve_argv
+from .distribution import describe_distribution
 import subprocess
 
 MAX_TRACE=32*1024*1024
@@ -80,6 +81,7 @@ def parse_trace(obj,expected_device,min_dispatches=1,warmups_per_group=0):
         med=statistics.median(values)
         ranked.append({"name":name,"groups":list(shape),"work_items":work,"count":len(values),"sum_ns":sum(values),
                        "median_ns":med,"mad_ns":statistics.median(abs(x-med) for x in values),
+                       "distribution":describe_distribution(values),
                        "share_of_interval_sum":sum(values)/total,"relative_mad":statistics.median(abs(x-med) for x in values)/med})
     ranked.sort(key=lambda r:-r["sum_ns"])
     return {"status":"ok","backend":"vulkan_timestamp_queries","device":device,
