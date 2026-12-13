@@ -54,9 +54,12 @@ def candidate_key(candidate):
     return digest(sorted((e.path,e.line,e.rule,list(e.replacement_lines)) for e in candidate.edits))
 
 class Ledger:
-    def __init__(self,config,scope):
+    def __init__(self,config,scope,baseline_anchor):
         self.config=config
         self.scope=scope
+        self.anchor=baseline_anchor
+        if not math.isfinite(self.anchor) or self.anchor<=0:
+            raise ValueError("Invalid baseline timing anchor")
         self.path=Path(config["path"])
         self.run_id=uuid.uuid4().hex
         self.cutoff=time.time()-config["max_age_hours"]*3600
@@ -87,7 +90,7 @@ class Ledger:
         for run,decision,payload,stamp in rows:
             try:
                 obj=json.loads(payload)
-                if not isinstance(obj,dict) or obj.get("decision")!=decision:
+                if not isinstance(obj,dict) or obj.get("decision")!=decision or not isinstance(obj.get("baseline_anchor"),(int,float)) or abs(obj["baseline_anchor"]/self.anchor-1)>.10:
                     continue
                 result.append({"run_id":run,"recorded":stamp,**obj})
             except (ValueError,TypeError):
@@ -104,7 +107,8 @@ class Ledger:
         for phase in ("initial","confirmation"):
             if phase in obj:
                 obj[phase]={k:v for k,v in obj[phase].items() if k in
-                            ("decision","time_reduction_percent","win_fraction","max_relative_mad","secondary_objectives")}
+                            ("decision","time_reduction_percent","win_fraction","max_relative_mad","secondary_objectives","history_stable")}
+        obj["baseline_anchor"]=self.anchor
         payload=json.dumps(obj,allow_nan=False,separators=(",",":"))
         if len(payload)>65536:
             return
@@ -117,6 +121,6 @@ class Ledger:
         # Only two independent runs with a stable 'not_improved' result are
         # eligible for optional deferral. A prior success overrides deferral.
         confirmed=[r for r in rows if r["decision"]=="review_required"]
-        misses=[r for r in rows if r["decision"]=="not_improved" and r.get("initial",{}).get("decision")=="not_improved"]
+        misses=[r for r in rows if r["decision"]=="not_improved" and r.get("initial",{}).get("decision")=="not_improved" and r.get("initial",{}).get("history_stable") is True]
         defer=self.config["defer_non_improved"] and not confirmed and len({r["run_id"] for r in misses})>=2
         return confirmed,misses,defer
