@@ -8,7 +8,7 @@ import subprocess
 from mutation.objectives import configure_objectives,validate_sources,measure,rank_candidates
 from mutation.history import Ledger,configure_history,scope_key,candidate_key
 from mutation.space import ParameterSpace,Scheduler
-from mutation.search import search
+from mutation.search import search,assess
 import catalyst
 
 def manifest(**extra):
@@ -24,6 +24,27 @@ def row(name,primary,secondary):
             "initial":phase,"confirmation":phase,"patch":name+".patch","patch_sha256":"x"}
 
 class MultiObjectiveTests(unittest.TestCase):
+    def test_assess_partial_manifest_defaults_and_failed_gates(self):
+        for report,expected in (
+            ({"validation":{"status":"failed"}},"validation_failed"),
+            ({"acceptance":{"timing":{"status":"failed"}}},"timing_policy_failed"),
+            ({"gpu_profile_status":"failed"},"gpu_profile_failed"),
+        ):
+            m={}
+            result=assess(report,m)
+            self.assertEqual(result["decision"],expected)
+            self.assertFalse(result["history_stable"])
+            self.assertEqual(m,{})
+        b=catalyst.summarize([2.0]*5)
+        c=catalyst.summarize([1.0]*5)
+        report={"configured_tests_passed":True,"revisions":{"baseline":b,"candidate":c},
+                "comparison":catalyst.compare(b,c,5,True)}
+        self.assertTrue(assess(report,{})["history_stable"])
+        self.assertEqual(assess(report,{})["decision"],"promising")
+        with self.assertRaises(ValueError):
+            assess(report,{"max_relative_mad":-1})
+
+
     def test_pareto_and_weighted_rank(self):
         m=manifest(objectives=[{"name":"memory","source":"regression","metric":"peak","weight":3}])
         ranks=rank_candidates([row("fast",50,2),row("small",20,40),row("dominated",10,1)],m)
