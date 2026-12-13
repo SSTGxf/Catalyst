@@ -8,6 +8,7 @@ import math
 import re
 import subprocess
 import tempfile
+from pathlib import Path
 from profiling.base import resolve_argv
 
 NUMBER=r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
@@ -83,18 +84,26 @@ def parse_log(text,cfg):
                            "PASS and loss values do not establish full numerical equivalence."]}
 
 def collect_biocompute(cfg,cwd,timeout):
-    with tempfile.TemporaryFile() as log:
-        p=subprocess.run(resolve_argv(cfg["command"],cwd),cwd=cwd,stdin=subprocess.DEVNULL,
-                         stdout=log,stderr=subprocess.STDOUT,timeout=timeout)
-        if p.returncode:
+    # Generate the profile options ourselves. Keep the target tree unchanged.
+    with tempfile.TemporaryDirectory(prefix="catalyst-biocompute-") as tmp:
+        options=Path(tmp)/"profile.options"
+        selected=dict(cfg.get("options",{}))
+        selected.update(profile_gpu=1,profile_kernels=1,graph_replay=0,autotune=0)
+        options.write_text("".join(f"{key}={value}\n" for key,value in sorted(selected.items())),encoding="utf-8")
+        argv=resolve_argv([*cfg["command"],"--options",str(options)],cwd)
+        with tempfile.TemporaryFile() as log:
+            p=subprocess.run(argv,cwd=cwd,stdin=subprocess.DEVNULL,
+                             stdout=log,stderr=subprocess.STDOUT,timeout=timeout)
+            if p.returncode:
+                log.seek(0,2)
+                log.seek(max(0,log.tell()-4096))
+                raise RuntimeError("BioCompute profiling failed: "+log.read().decode(errors="replace"))
             log.seek(0,2)
-            log.seek(max(0,log.tell()-4096))
-            raise RuntimeError("BioCompute profiling failed: "+log.read().decode(errors="replace"))
-        log.seek(0,2)
-        if log.tell()>16*1024*1024:
-            raise ValueError("BioCompute profile log exceeds limit")
-        log.seek(0)
-        raw=log.read(16*1024*1024+1)
+            if log.tell()>16*1024*1024:
+                raise ValueError("BioCompute profile log exceeds limit")
+            log.seek(0)
+            raw=log.read(16*1024*1024+1)
     report=parse_log(raw.decode("utf-8",errors="strict"),cfg)
     report["log_sha256"]=hashlib.sha256(raw).hexdigest()
+    report["options"]=selected
     return report
