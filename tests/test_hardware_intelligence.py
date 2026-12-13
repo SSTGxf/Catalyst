@@ -58,6 +58,12 @@ class HardwareIntelligenceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             probe_constraints(d)
 
+    def test_hlsl_tuning_rule(self):
+        from mutation.rules import generate
+        src=b"// catalyst:define 32 64 128\n#define GROUP_SIZE 64\n"
+        variants=list(generate("kernel.hlsl",src,["hlsl_define"]))
+        self.assertEqual([v.rule for v in variants],["hlsl_define_GROUP_SIZE_32","hlsl_define_GROUP_SIZE_128"])
+
     def test_empty_hardware_domain(self):
         src=b"// catalyst:define 32 64 128\n#define LOCAL 64\n"
         m={"rules":["glsl_define"],"max_candidates":3,"max_changes":1,"domains":{"k.comp:1":[]}}
@@ -77,6 +83,8 @@ class HardwareIntelligenceTests(unittest.TestCase):
         b=parse_frames(io.StringIO(frame_csv(20)),cfg)
         c=parse_frames(io.StringIO(frame_csv(10)),cfg)
         self.assertEqual(b["frame_count"],100)
+        legacy=parse_frames(io.StringIO(frame_csv(20).replace("MsBetweenPresents","msBetweenPresents")),cfg)
+        self.assertEqual(legacy["metrics"],b["metrics"])
         self.assertAlmostEqual(b["average_present_fps"],50)
         self.assertAlmostEqual(c["one_percent_low_present_fps"],100)
         p=configure_objective({"captures":3})
