@@ -17,7 +17,7 @@ from profiling.gpu.objective import objective_metric
 
 def load_manifest(path):
     data = json.loads(Path(path).read_text(encoding="utf-8"))
-    if not isinstance(data, dict) or set(data) - {"files", "rules", "max_candidates", "max_relative_mad", "min_win_fraction", "max_changes", "strategy", "seed", "pool_size", "domains", "exclude_combinations"}:
+    if not isinstance(data, dict) or set(data) - {"files", "rules", "max_candidates", "max_relative_mad", "min_win_fraction", "max_changes", "strategy", "seed", "pool_size", "domains", "exclude_combinations", "baseline_retries"}:
         raise ValueError("Invalid mutation manifest")
     files = data.get("files")
     if not isinstance(files, list) or not files or len(files) > 100 or any(
@@ -132,12 +132,22 @@ def search(repo, cfg, baseline, manifest, output, run, experiment):
         plan={"space":space.describe(),"strategy":scheduler.strategy,"seed":manifest["seed"],"pool_count":scheduler.pool_count,
               "candidate_budget":manifest["max_candidates"],"host":host_profile()}
         (output/"plan.json").write_text(json.dumps(plan,indent=2,allow_nan=False)+"\n",encoding="utf-8")
-        baseline_report = experiment(str(clone), cfg, sha, None)
-        if (baseline_report.get("validation", {}).get("status") == "failed"
-            or baseline_report.get("gpu_profile_status") == "failed"
-            or (gpu and baseline_report.get("gpu_objective",{}).get("decision") != "baseline_only")):
-            (output/"baseline-failure.json").write_text(json.dumps(baseline_report, indent=2, allow_nan=False)+"\n", encoding="utf-8")
-            raise RuntimeError("Baseline validation or GPU stability failed; see baseline-failure.json")
+        baseline_attempts=[]
+        for attempt in range(manifest["baseline_retries"]+1):
+            baseline_report=experiment(str(clone),cfg,sha,None)
+            baseline_attempts.append(baseline_report)
+            (output/f"baseline-attempt-{attempt+1:02d}.json").write_text(
+                json.dumps(baseline_report,indent=2,allow_nan=False)+"\n",encoding="utf-8")
+            invalid=(baseline_report.get("validation",{}).get("status")=="failed"
+                     or baseline_report.get("gpu_profile_status")=="failed"
+                     or not baseline_report.get("configured_tests_passed"))
+            if not invalid and (not gpu or baseline_report.get("gpu_objective",{}).get("decision")=="baseline_only"):
+                break
+            # Retry only an explicitly unstable measurement, never a failed test,
+            # missing evidence or numerical mismatch. Every attempt is retained.
+            if invalid or baseline_report.get("gpu_objective",{}).get("decision")!="unstable" or attempt==manifest["baseline_retries"]:
+                (output/"baseline-failure.json").write_text(json.dumps(baseline_report,indent=2,allow_nan=False)+"\n",encoding="utf-8")
+                raise RuntimeError("Baseline validation or measurement stability failed; see baseline-failure.json")
         while True:
             selected=scheduler.next()
             if selected is None:
@@ -193,7 +203,7 @@ def search(repo, cfg, baseline, manifest, output, run, experiment):
          for r in records if r["decision"]=="review_required"],
         key=lambda r:(-r["conservative_reduction_percent"],r["id"]))
     return {"schema_version": 3, "mode": "mutation_search", "baseline": sha,
-            "baseline_measurements": baseline_report, "manifest": manifest,
+            "baseline_measurements": baseline_report, "baseline_attempts":len(baseline_attempts), "manifest": manifest,
             "candidates": records, "generated": len(records),
             "search_plan":plan,
             "interaction_analysis":analyze_interactions(records),
