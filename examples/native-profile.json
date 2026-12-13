@@ -1,0 +1,37 @@
+{
+  "build": [
+    [
+      "cmake",
+      "-S",
+      ".",
+      "-B",
+      "build"
+    ],
+    [
+      "cmake",
+      "--build",
+      "build",
+      "--config",
+      "RelWithDebInfo"
+    ]
+  ],
+  "test": [
+    [
+      "ctest",
+      "--test-dir",
+      "build",
+      "-C",
+      "RelWithDebInfo",
+      "--output-on-failure"
+    ]
+  ],
+  "benchmark": [
+    "build/RelWithDebInfo/benchmark.exe"
+  ],
+  "warmups": 2,
+  "samples": 9,
+  "timeout_seconds": 300,
+  "profiling": {
+    "windows": {}
+  }
+}
