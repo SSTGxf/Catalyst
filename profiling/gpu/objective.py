@@ -52,6 +52,8 @@ def identity(trace):
                                 "queue_family","timestamp_valid_bits","timestamp_period_ns"))
 
 def stats(values):
+    if not values or any(not math.isfinite(x) or x<=0 for x in values):
+        raise ValueError("Invalid GPU sample series")
     med=statistics.median(values)
     return {"samples_ns":values,"median_ns":med,
             "relative_mad":statistics.median(abs(x-med) for x in values)/med}
@@ -110,7 +112,7 @@ def evaluate(captures,policy,source="dispatch"):
             g["relative_mad"]>policy["max_relative_mad"] for g in m["groups"]):
             reasons.append(label+": unstable GPU capture series")
     if loss_failures:
-        reasons.append("BioCompute loss differs from baseline within configured tolerance check")
+        reasons.append("BioCompute loss exceeded configured baseline tolerance")
     result={"status":"ok","source":source,"decision":"gpu_correctness_failed" if loss_failures else "unstable" if reasons else "baseline_only",
             "metrics":metrics,"reasons":reasons,"loss_failures":loss_failures,"captures":captures}
     if "candidate" not in metrics:
