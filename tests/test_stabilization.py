@@ -34,7 +34,29 @@ class StabilizationTests(unittest.TestCase):
             wrapper = root / "dispatch-wrapper"
             wrapper.write_text(
                 '#!/bin/sh\n'
-                'if [ "\${0##*/}" != git ]; then exit 87; fi\n'.replace('\\
+                'if [ "$(basename "$0")" != git ]; then exit 87; fi\n' +
+                'exec ' + shlex.quote(actual) + ' "$@"\n',
+                encoding="utf-8")
+            wrapper.chmod(0o755)
+            alias = root / "git"
+            alias.symlink_to(wrapper)
+            broken = subprocess.run([str(wrapper), "--version"], capture_output=True)
+            self.assertEqual(broken.returncode, 87)
+            with patch.dict(os.environ, {"CATALYST_GIT": str(alias)}):
+                self.assertEqual(find_git(), str(alias))
+                self.assertEqual(doctor()["git"]["status"], "ok")
+                self.assertTrue(catalyst.run(["git", "--version"], root, 10, capture=True).startswith("git version "))
+                self.assertTrue(catalyst.run(["./git", "--version"], root, 10, capture=True).startswith("git version "))
+                checkout = root / "fixture"
+                checkout.mkdir()
+                catalyst.run(["git", "init"], checkout, 10)
+                self.assertTrue((checkout / ".git").is_dir())
+            with patch.dict(os.environ, {"PATH": str(root) + os.pathsep + os.environ.get("PATH", "")}):
+                os.environ.pop("CATALYST_GIT", None)
+                self.assertEqual(find_git(), str(alias))
+                self.assertEqual(doctor()["git"]["status"], "ok")
+
+    def test_provenance_requires_full_sha(self):
         with self.assertRaises(ValueError):
             configure_provenance({"provenance":{"baseline":{"upstream_commit":"35a8d29"}}})
 
