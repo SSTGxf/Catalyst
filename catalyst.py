@@ -37,9 +37,9 @@ from provenance import configure_provenance, identity
 
 from profiling.gpu.config import configure_gpu
 from profiling.gpu.runner import collect_gpu
-from profiling.gpu.objective import collect_objective, apply_wall_guard
+from profiling.gpu.objective import collect_objective, apply_wall_guard, objective_metric
 
-VERSION = "0.6.3"
+VERSION = "0.6.5"
 
 def command(value):
     if not isinstance(value, list) or not value or any(
@@ -316,7 +316,7 @@ def experiment(repo, cfg, baseline, candidate, trace_dir=None):
                 report["comparison"]["decision"] = "gpu_profile_failed"
             elif gpu_objective is not None:
                 decision = gpu_objective["decision"]
-                report["comparison"]["objective"] = "biocompute_kernel_interval_sum" if gpu_objective["source"]=="biocompute" else "gpu_interval_sum"
+                report["comparison"]["objective"] = objective_metric(gpu_objective)
                 report["comparison"]["metric"] = "process_wall_clock_seconds"
                 report["comparison"]["gpu_time_reduction_percent"] = gpu_objective.get("time_reduction_percent")
                 report["comparison"]["gpu_speedup_ratio"] = gpu_objective.get("speedup_ratio")
