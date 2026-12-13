@@ -25,6 +25,7 @@ def main():
     p.add_argument("--measured-dispatches",type=int,default=20)
     p.add_argument("--strategy",choices=("exhaustive","random","adaptive"),default="exhaustive")
     p.add_argument("--seed",type=int,default=42)
+    p.add_argument("--baseline-retries",type=int,choices=(0,1,2),default=0)
     p.add_argument("--cmake",help="Absolute CMake executable path")
     p.add_argument("--layout",choices=("single","multi"),default="multi" if os.name=="nt" else "single")
     p.add_argument("--git",help="Optional absolute portable Git executable")
@@ -49,7 +50,7 @@ def main():
     probe=Path(args.probe).absolute()
     devices=json.loads(subprocess.check_output([str(probe),"--list"],text=True,timeout=30))["devices"]
     device=next((d for d in devices if d["index"]==args.adapter),None)
-    if not device or not any(q["flags"]&2 and q["timestamp_valid_bits"] for q in device["queues"]):
+    if not device or not any(q["flags"]&2 and q["timestamp_valid_bits"] and q.get("queue_count",0)>0 for q in device["queues"]):
         p.error("Selected device lacks timestamp-capable compute queue")
     try:
         constraints=probe_constraints(device)
@@ -73,7 +74,7 @@ def main():
                              "max_regression_percent":5,"max_relative_mad":.1,"min_win_fraction":.8}}}}
     manifest={"files":["native/vulkan/probe.comp"],"rules":["glsl_define"],"max_candidates":args.candidates,"max_changes":args.max_changes,
               "max_relative_mad":.1,"min_win_fraction":.8,"strategy":args.strategy,"seed":args.seed,"domains":constraints["domains"],
-              "exclude_combinations":constraints["exclude_combinations"]}
+              "exclude_combinations":constraints["exclude_combinations"],"baseline_retries":args.baseline_retries}
     for name,data in (("config.json",config),("manifest.json",manifest),("selected-device.json",device),("capability-plan.json",constraints)):
         (out/name).write_text(json.dumps(data,indent=2)+"\n",encoding="utf-8")
     cmd=[sys.executable,str(repo/"catalyst.py"),"--repo",str(repo),"--config",str(out/"config.json"),
