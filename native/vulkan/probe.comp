@@ -1,7 +1,14 @@
 #version 450
-layout(local_size_x=64) in;
+// catalyst:define 32 64 128 256
+#define LOCAL_SIZE 64
+// catalyst:define 1 2 4 8
+#define ITEMS_PER_THREAD 1
+layout(local_size_x=LOCAL_SIZE) in;
 layout(set=0,binding=0,std430) buffer Output { uint values[]; };
 void main() {
-    uint i=gl_GlobalInvocationID.x;
-    values[i]=i*3u+7u;
+    uint base=gl_GlobalInvocationID.x*ITEMS_PER_THREAD;
+    for(uint j=0;j<ITEMS_PER_THREAD;++j) {
+        uint i=base+j;
+        values[i]=i*3u+7u;
+    }
 }
