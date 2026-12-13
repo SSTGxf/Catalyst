@@ -26,10 +26,24 @@ def main():
     p.add_argument("--strategy",choices=("exhaustive","random","adaptive"),default="exhaustive")
     p.add_argument("--seed",type=int,default=42)
     p.add_argument("--baseline-retries",type=int,choices=(0,1,2),default=0)
+    p.add_argument("--history",help="Absolute persistent experiment database path")
+    p.add_argument("--environment-key",help="Fingerprint/name covering compiler, driver settings and workload dependencies")
+    p.add_argument("--defer-non-improved",action="store_true")
+    p.add_argument("--max-experiments",type=int)
+    p.add_argument("--max-wall-seconds",type=float)
+    p.add_argument("--wall-objective",action="store_true",help="Also rank stable process-wall timing (includes startup overhead)")
     p.add_argument("--cmake",help="Absolute CMake executable path")
     p.add_argument("--layout",choices=("single","multi"),default="multi" if os.name=="nt" else "single")
     p.add_argument("--git",help="Optional absolute portable Git executable")
     args=p.parse_args()
+    if bool(args.history)!=bool(args.environment_key) or (args.defer_non_improved and not args.history):
+        p.error("History requires both --history and --environment-key")
+    if args.history and not Path(args.history).is_absolute():
+        p.error("History database path must be absolute")
+    if args.max_experiments is not None and not 1<=args.max_experiments<=203:
+        p.error("Invalid experiment budget")
+    if args.max_wall_seconds is not None and not 1<=args.max_wall_seconds<=86400:
+        p.error("Invalid wall budget")
     limit=6 if args.max_changes==1 else 15
     if args.candidates is None:
         args.candidates=limit
@@ -75,6 +89,15 @@ def main():
     manifest={"files":["native/vulkan/probe.comp"],"rules":["glsl_define"],"max_candidates":args.candidates,"max_changes":args.max_changes,
               "max_relative_mad":.1,"min_win_fraction":.8,"strategy":args.strategy,"seed":args.seed,"domains":constraints["domains"],
               "exclude_combinations":constraints["exclude_combinations"],"baseline_retries":args.baseline_retries}
+    if args.history:
+        manifest["history"]={"path":args.history,"environment_key":args.environment_key,
+                             "defer_non_improved":args.defer_non_improved}
+    if args.max_experiments is not None:
+        manifest["max_experiments"]=args.max_experiments
+    if args.max_wall_seconds is not None:
+        manifest["max_wall_seconds"]=args.max_wall_seconds
+    if args.wall_objective:
+        manifest["objectives"]=[{"name":"process_wall","source":"wall","weight":1,"max_regression_percent":5}]
     for name,data in (("config.json",config),("manifest.json",manifest),("selected-device.json",device),("capability-plan.json",constraints)):
         (out/name).write_text(json.dumps(data,indent=2)+"\n",encoding="utf-8")
     cmd=[sys.executable,str(repo/"catalyst.py"),"--repo",str(repo),"--config",str(out/"config.json"),
