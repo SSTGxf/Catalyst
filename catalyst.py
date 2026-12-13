@@ -1,4 +1,4 @@
-"""Catalyst v0.1: isolated Git revision benchmark runner."""
+"""Catalyst: isolated Git revision benchmarking and profiling."""
 import argparse
 import datetime as dt
 import json
@@ -12,7 +12,12 @@ import sys
 import tempfile
 import time
 
-VERSION = "0.1.0"
+from profiling.telemetry import TelemetryProfiler, hardware
+from profiling.python import PythonProfiler
+from analysis.advisor import analyze
+from reporting.text_report import render
+
+VERSION = "0.2.4"
 
 def command(value):
     if not isinstance(value, list) or not value or any(
@@ -26,7 +31,7 @@ def load_config(path):
     if not isinstance(cfg, dict):
         raise ValueError("Configuration must be an object")
     unknown = set(cfg) - {"build", "test", "benchmark", "warmups", "samples",
-                          "timeout_seconds", "min_improvement_percent"}
+                          "timeout_seconds", "min_improvement_percent", "profiling"}
     if unknown:
         raise ValueError(f"Unknown configuration keys: {sorted(unknown)}")
     for stage in ("build", "test"):
@@ -44,6 +49,17 @@ def load_config(path):
     threshold = cfg.setdefault("min_improvement_percent", 5)
     if type(threshold) not in (int, float) or not math.isfinite(threshold) or not 0 <= threshold < 100:
         raise ValueError("min_improvement_percent must be in [0, 100)")
+    prof = cfg.setdefault("profiling", {})
+    if not isinstance(prof, dict) or set(prof) - {"telemetry", "python", "interval_seconds", "command"}:
+        raise ValueError("Invalid profiling configuration")
+    for key in ("telemetry", "python"):
+        if type(prof.setdefault(key, False)) is not bool:
+            raise ValueError(f"profiling.{key} must be boolean")
+    interval = prof.setdefault("interval_seconds", 0.05)
+    if type(interval) not in (float, int) or not 0.01 <= interval <= 10:
+        raise ValueError("profiling.interval_seconds must be between 0.01 and 10")
+    if "command" in prof:
+        command(prof["command"])
     return cfg
 
 def run(argv, cwd, timeout, capture=False):
@@ -121,12 +137,23 @@ def experiment(repo, cfg, baseline, candidate):
                     measurements[label].append(elapsed)
         summaries = {label: {"commit": revisions[label], **summarize(values)}
                      for label, values in measurements.items()}
+        prof = cfg.get("profiling", {})
+        host_details = hardware() if prof.get("telemetry") else {}
+        for label, summary in summaries.items():
+            measured = {}
+            argv = prof.get("command", cfg["benchmark"])
+            if prof.get("telemetry"):
+                measured["telemetry"] = TelemetryProfiler(prof.get("interval_seconds", .05)).collect(argv, paths[label], timeout)
+            if prof.get("python"):
+                measured["python"] = PythonProfiler().collect(argv, paths[label], timeout)
+            summary["profiling"] = measured
+            summary["analysis"] = analyze(summary, measured.get("telemetry"), measured.get("python"))
         report = {
-            "schema_version": 1, "catalyst_version": VERSION,
+            "schema_version": 2, "catalyst_version": VERSION,
             "created_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
             "host": {"platform": platform.platform(), "machine": platform.machine(),
                      "processor": platform.processor(), "logical_cpus": os.cpu_count(),
-                     "python": platform.python_version()},
+                     "python": platform.python_version(), **host_details},
             "configuration": cfg, "revisions": summaries,
             "configured_tests_passed": bool(cfg["test"]),
             "metric": "process_wall_clock_seconds",
@@ -144,6 +171,7 @@ def main():
     parser.add_argument("--baseline", default="HEAD")
     parser.add_argument("--candidate")
     parser.add_argument("--report", required=True, help="New output JSON path")
+    parser.add_argument("--text", action="store_true", help="Print concise human-readable report")
     args = parser.parse_args()
     try:
         report_path = Path(args.report)
@@ -154,7 +182,7 @@ def main():
         with report_path.open("x", encoding="utf-8") as f:
             json.dump(report, f, indent=2, allow_nan=False)
             f.write("\n")
-        print(json.dumps(report, indent=2, allow_nan=False))
+        print(render(report) if args.text else json.dumps(report, indent=2, allow_nan=False))
     except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
         print(f"Catalyst failed: {exc}", file=sys.stderr)
         return 1
