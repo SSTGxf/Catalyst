@@ -5,15 +5,17 @@ import shutil
 import subprocess
 
 def find_git():
+    # Preserve the invocation path: multicall binaries and wrappers may depend
+    # on argv[0]. Resolving a symlink can select the wrong dispatch mode.
     override = os.environ.get("CATALYST_GIT")
     if override:
         path = Path(override).expanduser()
         if not path.is_absolute() or not path.is_file():
             raise RuntimeError("CATALYST_GIT must name an existing absolute Git executable path")
-        return str(path.resolve())
+        return str(path.absolute())
     found = shutil.which("git")
     if found:
-        return str(Path(found).resolve())
+        return str(Path(found).absolute())
     if os.name == "nt":
         roots = [os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)"),
                  os.environ.get("LOCALAPPDATA")]
@@ -22,7 +24,7 @@ def find_git():
                 for suffix in ("Git/cmd/git.exe", "Programs/Git/cmd/git.exe"):
                     path = Path(root)/suffix
                     if path.is_file():
-                        return str(path.resolve())
+                        return str(path.absolute())
     raise RuntimeError("Git not found. Install Git or extract trusted MinGit/PortableGit and use --git with its absolute git.exe path.")
 
 def doctor():
