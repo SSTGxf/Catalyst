@@ -3,6 +3,7 @@ import statistics
 import subprocess
 from profiling.telemetry import TelemetryProfiler
 from .diagnostics import diagnose
+from .python_alloc import measure
 
 def rss(case, cwd, timeout):
     data = TelemetryProfiler(case["interval_seconds"]).collect(case["command"], cwd, timeout)
@@ -48,6 +49,10 @@ def memory_checks(cases, revisions, checkout, cfg, run):
                     for argv in cfg["build"]:
                         run(argv,path,cfg["timeout_seconds"])
                     row["revisions"][label] = rss(case,path,cfg["timeout_seconds"])
+                elif case["kind"] == "tracemalloc":
+                    for argv in cfg["build"]:
+                        run(argv,path,cfg["timeout_seconds"])
+                    row["revisions"][label] = measure(case["command"],path,cfg["timeout_seconds"])
                 else:
                     result = diagnose(case,path,cfg["timeout_seconds"],run)
                     row["revisions"][label] = result
@@ -55,6 +60,24 @@ def memory_checks(cases, revisions, checkout, cfg, run):
                         row["status"] = "failed"
             if case["kind"] == "rss":
                 failures, change = rss_limits(case,row["revisions"])
+                row["failures"] = failures
+                row["peak_increase_percent"] = change
+                if failures:
+                    row["status"] = "failed"
+            elif case["kind"] == "tracemalloc":
+                metrics = row["revisions"]
+                failures = []
+                for label, m in metrics.items():
+                    if m["peak_traced_bytes"] > case.get("max_peak_bytes",float("inf")):
+                        failures.append(label+": traced allocation peak exceeds limit")
+                change = None
+                if "candidate" in metrics:
+                    base = metrics["baseline"]["peak_traced_bytes"]
+                    if base <= 0:
+                        raise ValueError("Invalid baseline traced peak")
+                    change = (metrics["candidate"]["peak_traced_bytes"]/base-1)*100
+                    if change > case.get("max_increase_percent",float("inf")):
+                        failures.append("candidate: traced allocation peak regression")
                 row["failures"] = failures
                 row["peak_increase_percent"] = change
                 if failures:
