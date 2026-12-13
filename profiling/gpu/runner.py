@@ -18,12 +18,18 @@ def collect_gpu(cfg,cwd,timeout,objective_results=None):
         try:
             result[name]=objective_results[name] if name in objective_results else collector(cfg[name],cwd,timeout)
             if result[name].get("status")!="ok":
-                result["status"]="error"
+                if name=="telemetry" and not cfg[name].get("required",True):
+                    result.setdefault("optional_failures",[]).append(name)
+                else:
+                    result["status"]="error"
             elif name=="dispatch":
                 result[name]["analysis"]=analyze_dispatch(result[name])
         except (OSError,ValueError,RuntimeError,KeyError,TypeError,OverflowError,RecursionError,subprocess.SubprocessError) as exc:
             result[name]={"status":"error","error":str(exc)[-4096:]}
-            result["status"]="error"
+            if name=="telemetry" and not cfg[name].get("required",True):
+                result.setdefault("optional_failures",[]).append(name)
+            else:
+                result["status"]="error"
     if "inventory" in result and result["inventory"]["status"]!="ok" and not any(k in cfg for k in ("telemetry","dispatch","biocompute","frames")):
         result["status"]="error"
     return result
