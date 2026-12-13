@@ -24,7 +24,7 @@ def validate_device(device):
     if not isinstance(limits,dict):
         raise ValueError("Rebuild v0.6.5 probe to enumerate Vulkan limits")
     for key in LIMITS:
-        if type(limits.get(key)) is not int or not 0<limits[key]<=2**64-1:
+        if type(limits.get(key)) is not int or not (0 if key=="device_local_heap_bytes" else 1)<=limits[key]<=2**64-1:
             raise ValueError("Missing or invalid Vulkan limit: "+key)
     return limits
 
@@ -43,7 +43,6 @@ def probe_constraints(device):
     item_site="native/vulkan/probe.comp:4"
     domains={}
     exclusions=[]
-    denied=[]
     locals_=[v for v in (32,128,256) if legal(v,1)]
     items_=[v for v in (2,4,8) if legal(64,v)]
     for site,vals,macro in ((local_site,locals_,"LOCAL_SIZE"),(item_site,items_,"ITEMS_PER_THREAD")):
