@@ -74,12 +74,15 @@ def decode_image(data):
         from PIL import Image
     except ImportError as exc:
         raise RuntimeError("Install requirements-validation.txt for image checks") from exc
-    with Image.open(io.BytesIO(data)) as im:
-        if im.format != "PNG" or getattr(im, "n_frames", 1) != 1:
-            raise ValueError("Expected a single-frame PNG")
-        if im.width * im.height > 16_000_000:
-            raise ValueError("Image exceeds 16 megapixels")
-        return im.convert("RGBA")
+    try:
+        with Image.open(io.BytesIO(data)) as im:
+            if im.format != "PNG" or getattr(im, "n_frames", 1) != 1 or im.mode not in ("RGB", "RGBA"):
+                raise ValueError("Expected a single-frame 8-bit RGB or RGBA PNG")
+            if im.width * im.height > 16_000_000:
+                raise ValueError("Image exceeds 16 megapixels")
+            return im.convert("RGBA")
+    except Image.DecompressionBombError as exc:
+        raise ValueError("Image exceeds safe decoding limits") from exc
 
 def image(left, right, case):
     from PIL import ImageChops
