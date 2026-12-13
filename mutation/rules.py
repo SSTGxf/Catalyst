@@ -20,7 +20,7 @@ class Edit:
     stop: int
     replacement_lines: tuple
 
-RULES = ("cpp_unroll", "python_range_sum", "glsl_define", "cpp_define")
+RULES = ("cpp_unroll", "python_range_sum", "glsl_define", "cpp_define", "hlsl_define")
 CPP = {".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".hh"}
 
 def generate_edits(path, original, rules):
@@ -34,6 +34,7 @@ def generate_edits(path, original, rules):
     for i, line in enumerate(lines[:-1]):
         ending = "\r\n" if line.endswith("\r\n") else "\n"
         define_rule=("glsl_define" if suffix in {".comp",".glsl",".vert",".frag"} else
+                     "hlsl_define" if suffix in {".hlsl",".hlsli"} else
                      "cpp_define" if suffix in CPP else None)
         if define_rule and define_rule in rules:
             mark=re.fullmatch(r"[ \t]*// catalyst:define ([0-9]+(?: [0-9]+){1,15})[ \t]*",line.rstrip("\r\n"))
