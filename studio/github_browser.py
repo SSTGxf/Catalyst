@@ -102,6 +102,7 @@ class GitHubDialog(QDialog):
         r=self.repos.currentData()
         return (r["full_name"],self.branch.text().strip() or r["default_branch"]) if r else ("","")
     def reject(self):
+        self.mode=None
         if self.process.state()!=QProcess.ProcessState.NotRunning:
             self.process.kill(); self.process.waitForFinished(1000)
         super().reject()

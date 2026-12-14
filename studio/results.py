@@ -6,7 +6,7 @@ from pathlib import Path
 from .model import read_json, load_run, number, visual_parity
 from .native_results import summarize
 
-MODES = ("Optimization", "Benchmark", "Runtime", "Discovery", "Import", "Legacy native")
+MODES = ("Optimization", "Benchmark", "Runtime", "Discovery", "Import", "Publish", "Legacy native")
 
 def save(store, entry):
     root = Path(store)/"dashboard-runs"
@@ -24,6 +24,7 @@ def begin(store, mode, args, project):
     if mode == "Import": path = str(Path(arg("--import-dir"))/"import.json")
     target = project.get("name","") if mode in ("Optimization","Discovery") else ""
     if mode == "Import": target = arg("--import-source")
+    if mode == "Publish": target = arg("--publish-repository")
     if mode == "Runtime": target = "Replay recording" if "--runtime-record" in args else "Game comparison"
     if mode == "Pinyon": target = "Native Pinyon"
     entry = dict(id=uuid.uuid4().hex, mode=mode, target=target,
@@ -69,6 +70,7 @@ def history(store, projects=(), active=None):
         if isinstance(p,str): add(Path(p),"Legacy native")
     for p in (store/"discovery").glob("*/*/discovery.json"): add(p,"Discovery",names.get(p.parent.parent.name,""))
     for p in (store/"imports").glob("*/import.json"): add(p,"Import")
+    for p in (store/"publications").glob("*/report.json"): add(p,"Publish")
     return sorted(entries,key=lambda r:r.get("timestamp",0),reverse=True)
 
 def val(v,unit=""):
@@ -154,5 +156,9 @@ def details(entry):
             row(key.replace("_"," ").title(),len(r.get(key,[])),note="Static discovery, not a benchmark")
     elif mode=="Import" and r:
         row("Import receipt",note=str(r.get("kind",""))+" · "+str(r.get("baseline","")))
+    elif mode=="Publish" and r:
+        row("New branch",note=str(r.get("branch","")))
+        row("Pull request",note=str(r.get("pull_request","Not created")))
+        row("Publication outcome",note=str(r.get("error",r.get("status",""))))
     if not rows: row("No measurements available",note=entry.get("state","Unknown"))
     return status,rows,report

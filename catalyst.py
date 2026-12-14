@@ -343,6 +343,10 @@ def main():
     parser.add_argument("--runtime-csv")
     parser.add_argument("--runtime-frames", help="New screenshot output directory")
     parser.add_argument("--app-benchmark", help="Trusted application benchmark JSON (no Git required)")
+    parser.add_argument("--publish-run", help="Publish one final verified patch from a Studio run to a NEW GitHub branch and PR")
+    parser.add_argument("--publish-candidate")
+    parser.add_argument("--publish-repository")
+    parser.add_argument("--publish-base")
     parser.add_argument("--version", action="version", version=VERSION)
     parser.add_argument("--import-source", help="Trusted local folder, ZIP, file or GitHub root URL")
     parser.add_argument("--import-dir", help="New directory for import receipt and optional Git snapshot")
@@ -379,6 +383,19 @@ def main():
         os.environ["CATALYST_CMAKE"] = args.cmake
     if args.python:
         os.environ["CATALYST_PYTHON"] = args.python
+    if args.publish_run:
+        if not all((args.publish_candidate,args.publish_repository,args.publish_base,args.report)) or any((args.repo,args.config,args.mutations,args.discover,args.import_source,args.doctor,args.app_benchmark,args.runtime_record,args.runtime_replay,args.runtime_compare)):
+            parser.error("Publication requires candidate, repository, base and a new report; excludes experiments")
+        try:
+            from integration.publish import publish
+            result=publish(args.publish_run,args.publish_candidate,args.publish_repository,args.publish_base,args.report)
+            print(json.dumps(result,indent=2))
+            return 0 if result["status"]=="pull_request_created" else 1
+        except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as exc:
+            print("Publication failed: "+str(exc),file=sys.stderr)
+            return 1
+    if any((args.publish_candidate,args.publish_repository,args.publish_base)):
+        parser.error("Publication options require --publish-run")
     runtime_modes=[args.runtime_record,args.runtime_replay,args.runtime_compare]
     if any(runtime_modes):
         if sum(x is not None for x in runtime_modes)!=1 or any((args.repo,args.config,args.mutations,args.discover,args.import_source,args.doctor,args.app_benchmark)):

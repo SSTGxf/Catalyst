@@ -44,7 +44,12 @@ def prepare_job(store,project,manifest,baseline):
     from mutation.search import load_manifest
     path=Path(project.get("config",""))
     if not path.is_file(): raise ValueError("Review and save a real experiment configuration first.")
-    cfg=load_config(path)
+    snapshot=read_json(path)
+    if not isinstance(snapshot,dict): raise ValueError("Invalid experiment configuration")
+    with tempfile.TemporaryDirectory() as td:
+        config_path=Path(td)/"config.json"
+        config_path.write_text(json.dumps(snapshot),encoding="utf-8")
+        cfg=load_config(config_path)
     if not cfg["test"] or cfg["samples"]<5: raise ValueError("Queue requires tests and at least five samples")
     sha=git_call(project["repo"],"rev-parse","--verify","--end-of-options",baseline+"^{commit}")
     m=copy.deepcopy(manifest)
@@ -56,4 +61,4 @@ def prepare_job(store,project,manifest,baseline):
         load_manifest(p)
     # Preserve the original JSON format; the CLI loads and validates it again.
     return dict(project_id=project["id"],name=project["name"],repo=project["repo"],baseline=sha,
-                config=read_json(path),manifest=m)
+                config=snapshot,manifest=m)

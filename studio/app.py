@@ -627,7 +627,7 @@ class Studio(QMainWindow):
         temp.replace(self.store/"projects.json")
 
     def add_project(self,edit=False):
-        if self.mode or self.proc.state()!=QProcess.ProcessState.NotRunning:
+        if self.mode or self.queue_running or self.proc.state()!=QProcess.ProcessState.NotRunning:
             return
         previous=self.project if edit else None
         dialog=ProjectDialog(self,previous)
@@ -696,6 +696,8 @@ class Studio(QMainWindow):
             return None
         p.update(source=receipt["source"],repo=receipt["repo"],source_kind=receipt["kind"],
                  import_baseline=receipt["baseline"],import_receipt=str(destination/"import.json"))
+        if receipt.get("kind")=="github" and receipt.get("branch"):
+            p["github_branch"]=receipt["branch"]
         if previous is not None:
             previous.update(p)
             i=self.projects.index(previous)
@@ -888,6 +890,7 @@ class Studio(QMainWindow):
         self.patch_detail.setPlaceholderText("No reviewable candidate selected")
         patch.addWidget(self.patch_detail,1)
         self.export_patch_button=action(patch,"Export selected verified patch",self.export_patch)
+        self.publish_button=action(patch,"Publish candidate to new GitHub branch / PR",self.publish_candidate)
         history=page("Experiment Log","Browse measured candidate results and earlier runs.")
         self.history_detail=table(["#","Configuration","Change","Result (ms)","Δ vs. baseline","Validation","Status"])
         self.history_detail.cellClicked.connect(self.choose_candidate)
@@ -958,17 +961,19 @@ class Studio(QMainWindow):
         self.queue_start.setEnabled(not busy and not self.queue_running and bool(self.queue))
         self.queue_clear.setEnabled(not self.queue_running and bool(self.queue))
         self.queue_info.setText(("Queue running · " if self.queue_running else "Queue · ")+str(len(self.queue))+" waiting: "+", ".join(j["name"] for j in self.queue) if self.queue or self.queue_running else "Queue empty")
-        self.app_start.setEnabled(not busy)
-        self.car_record.setEnabled(not busy and os.name=="nt")
-        self.car_compare.setEnabled(not busy and os.name=="nt")
-        self.edit_button.setEnabled(bool(self.project) and not busy)
-        self.open_button.setEnabled(bool(self.project) and not busy)
-        self.discovery_button.setEnabled(bool(self.project) and not busy)
+        self.app_start.setEnabled(not busy and not self.queue_running)
+        self.car_record.setEnabled(not busy and not self.queue_running and os.name=="nt")
+        self.car_compare.setEnabled(not busy and not self.queue_running and os.name=="nt")
+        self.edit_button.setEnabled(bool(self.project) and not busy and not self.queue_running)
+        self.open_button.setEnabled(bool(self.project) and not busy and not self.queue_running)
+        self.discovery_button.setEnabled(bool(self.project) and not busy and not self.queue_running)
         self.optimizer_button.setEnabled(bool(self.project) and not busy and not self.queue_running)
-        self.review_button.setEnabled(bool(self.project) and not busy)
-        self.resume_button.setEnabled(bool(self.folder and (self.folder/"patches"/"recovery-state.json").is_file() and (self.folder/"run.json").is_file()) and not busy)
+        self.review_button.setEnabled(bool(self.project) and not busy and not self.queue_running)
+        self.resume_button.setEnabled(bool(self.folder and (self.folder/"patches"/"recovery-state.json").is_file() and (self.folder/"run.json").is_file()) and not busy and not self.queue_running)
         self.stop_button.setEnabled(busy and not self.pending_launch and self.mode=="Optimization" and self.folder is not None and not (self.folder/"stop.request").exists())
         self.export_patch_button.setEnabled(bool(self.run_data.get("completed")) and not busy)
+        self.publish_button.setEnabled(bool(self.run_data.get("completed") and self.project and
+            self.project.get("source_kind")=="github" and self.project.get("github_branch") and self.project.get("github_auth")) and not busy and not self.queue_running)
         budget=self.run_data.get("report",{}).get("budget",{})
         elapsed=int(time.monotonic()-self.started_at) if self.started_at and busy else int(budget.get("elapsed_seconds",0))
         self.progress_info.setText(f"Completed candidates: {len(self.run_data.get('rows',[])) if self.mode=='Optimization' else 0} · Elapsed: {elapsed}s · {budget.get('stop_reason','Running' if busy else 'Idle') if self.mode=='Optimization' else self.mode or 'Idle'}")
@@ -1010,6 +1015,7 @@ class Studio(QMainWindow):
             try:
                 self.active_result=dashboard_results.begin(self.store,mode,args,self.project or {})
                 self.results_filter.setCurrentIndex(0)
+                self.results_search.clear()
                 self.reload_results(self.active_result["id"])
             except OSError as exc:
                 self.result_warning="Could not save dashboard history: "+str(exc)
@@ -1313,6 +1319,29 @@ class Studio(QMainWindow):
             try: shutil.copyfile(source,destination)
             except OSError as exc: QMessageBox.warning(self,"Export failed",str(exc))
 
+    def publish_candidate(self):
+        if not self.folder or not self.project or self.mode or self.queue_running: return
+        p=self.project
+        if not p.get("github_auth") or p.get("source_kind")!="github" or not p.get("github_branch"): return
+        item=next((r for r in self.run_data.get("rows",[]) if r["id"]==self.selected_id),None) or self.run_data.get("best")
+        if not self.run_data.get("completed") or not item or item["decision"]!="review_required": return
+        from .model import verified_patch
+        try:
+            verified_patch(self.folder,item)
+            from integration.project_import import github_url
+            url=github_url(p["source"])
+        except (ValueError,OSError) as exc:
+            QMessageBox.warning(self,"Publication unavailable",str(exc)); return
+        base=p["github_branch"]
+        message=("Publish "+item["id"]+" to a new branch of "+url+" and open a pull request targeting "+base+
+                 "? The remote base must still match the measured commit. Catalyst never merges the PR or updates the base branch.")
+        if QMessageBox.question(self,"Approve GitHub publication",message)!=QMessageBox.StandardButton.Yes: return
+        folder=self.store/"publications"/uuid.uuid4().hex
+        folder.mkdir(parents=True)
+        self.navigate("Live Monitor")
+        self.launch("Publish",["--publish-run",str(self.folder),"--publish-candidate",item["id"],"--publish-repository",url,
+            "--publish-base",base,"--report",str(folder/"report.json")])
+
     def open_folder(self):
         if self.folder:
             from PySide6.QtGui import QDesktopServices
@@ -1329,7 +1358,9 @@ class Studio(QMainWindow):
             if self.strategy.currentIndex():
                 manifest["strategy"]=self.strategy.currentText()
                 if manifest["strategy"]!="adaptive": manifest["iterative_refinement"]=False
-            if self.candidate_limit.value(): manifest["max_candidates"]=self.candidate_limit.value()
+            if self.candidate_limit.value():
+                manifest["max_candidates"]=self.candidate_limit.value()
+                manifest["pool_size"]=max(manifest.get("pool_size",128),manifest["max_candidates"])
             if self.time_limit.value(): manifest["max_wall_seconds"]=self.time_limit.value()
             job=prepare_job(self.store,p,manifest,self.baseline_input.text().strip() or "HEAD")
         except (ValueError,OSError,RuntimeError,TypeError) as exc:
@@ -1363,11 +1394,15 @@ class Studio(QMainWindow):
             self.refresh_page_state(); return
         self.select_project(index)
         self.folder=self.store/"runs"/job["project_id"]/(datetime.now().strftime("%Y%m%d-%H%M%S")+"-"+uuid.uuid4().hex[:8])
-        self.folder.mkdir(parents=True)
-        (self.folder/"mutations.json").write_text(json.dumps(job["manifest"],indent=2),encoding="utf-8")
-        config=self.folder/"config.json"
-        config.write_text(json.dumps(job["config"],indent=2),encoding="utf-8")
-        (self.folder/"run.json").write_text(json.dumps({"baseline":job["baseline"],"config":str(config),"repo":job["repo"]}),encoding="utf-8")
+        try:
+            self.folder.mkdir(parents=True)
+            (self.folder/"mutations.json").write_text(json.dumps(job["manifest"],indent=2),encoding="utf-8")
+            config=self.folder/"config.json"
+            config.write_text(json.dumps(job["config"],indent=2),encoding="utf-8")
+            (self.folder/"run.json").write_text(json.dumps({"baseline":job["baseline"],"config":str(config),"repo":job["repo"]}),encoding="utf-8")
+        except (OSError,ValueError) as exc:
+            self.queue.insert(0,job); self.queue_running=False
+            QMessageBox.warning(self,"Queue paused",str(exc)); self.refresh_page_state(); return
         self.selected_id=None
         self.navigate("Live Monitor")
         self.launch("Optimization",["--repo",job["repo"],"--config",str(config),"--mutations",str(self.folder/"mutations.json"),
@@ -1398,7 +1433,9 @@ class Studio(QMainWindow):
             if self.strategy.currentIndex():
                 manifest["strategy"]=self.strategy.currentText()
                 if manifest["strategy"]!="adaptive": manifest["iterative_refinement"]=False
-            if self.candidate_limit.value(): manifest["max_candidates"]=self.candidate_limit.value()
+            if self.candidate_limit.value():
+                manifest["max_candidates"]=self.candidate_limit.value()
+                manifest["pool_size"]=max(manifest.get("pool_size",128),manifest["max_candidates"])
             if self.time_limit.value(): manifest["max_wall_seconds"]=self.time_limit.value()
         meta=read_json(previous/"run.json",{}) if previous else {}
         baseline=meta.get("baseline",self.baseline_input.text().strip() or "HEAD")
