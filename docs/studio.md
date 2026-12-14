@@ -35,3 +35,5 @@ Studio passes saved tool paths explicitly to the engine, and frozen Python disco
 Experiment reports mark missing optional CMake as not_required; direct cmake commands require a successful preflight. Indirect tool dependencies remain the operator's responsibility. CLI diagnostics are opt-in with --log-toolchain, preserving clean stderr on successful CLI execution.
 
 Start Optimization now queues behind outstanding hardware probes and suspends new polling, with a bounded 35-second wait and a visible failure on timeout. The dashboard distinguishes completed runs without approved candidates from idle, and displays passed candidate tests independently of optimization approval.
+
+For a second physical test use `examples/mutation-benchmark-stable.json` with `examples/mutations.json` on a checkout containing the new batch workload. It measures 4,194,304 calls with varying small inputs, nine samples and two warmups per trial; the original 5% relative MAD and 80% paired win gates remain unchanged. This separate workload is not directly comparable to the original sum and may still reject noisy trials. ZIP/folder imports and adaptive retries are later milestones.
