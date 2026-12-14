@@ -23,3 +23,7 @@ Successful Windows builds also publish the actual executable to the `windows-exe
 ## v0.8.2 usability
 
 Discovery accepts a selected build system and an explicit benchmark argv, and can review and save proposals inside Studio. Optimizer controls override strategy, candidate limit, wall budget and baseline. Stop requests are cooperative at candidate boundaries (not immediate process termination); unfinished required finalist checks revoke review status. Recovery uses the prior run's manifest and pinned baseline, with engine fingerprint validation. Completed reports and checksum-verified patches can be exported; engine logs persist in each run. Windows WDDM counters report the busiest observed physical engine across adapters and aggregate dedicated/shared usage, not per-adapter capacity; unavailable readings are not guessed. GPU polling pauses during runs to reduce interference. Physical validation and exact visual fidelity remain outstanding.
+
+### Main branch binary distribution (current)
+
+The tested EXE, checksum and source revision are now tracked at the root of `main`, not a separate active distribution branch. Normal clone and pull operations include these files. Publication checks the artifact hash, skips stale builds if main advanced, and commits without force-pushing. The GitHub Actions token and skip-ci marker avoid recursive publication builds. Regular Git binary storage increases clone size and history growth; the legacy binary branch is archival.

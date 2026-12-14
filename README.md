@@ -6,7 +6,7 @@ Catalyst v0.6.9 builds on isolated Git revision benchmarking with optional proce
 
 ## Catalyst Studio (v0.8.0 developer preview)
 
-**Windows executable:** [CatalystStudio.exe in repository files](https://github.com/SSTGxf/Catalyst/tree/windows-exe). The Windows build workflow publishes the tested binary, checksum and source commit to this dedicated branch after successful smoke tests; Actions artifacts are retained as a fallback. The branch is created on the first successful publication.
+**Windows executable:** [CatalystStudio.exe in repository files](https://github.com/SSTGxf/Catalyst/blob/main/CatalystStudio.exe). The Windows build workflow publishes the tested binary, checksum and source commit to the root of main after successful smoke tests; Actions artifacts are retained as a fallback. 
 
 
 The Windows x64 standalone `CatalystStudio.exe` is built and smoke-tested by the **Catalyst Studio Windows EXE** Actions workflow. Download the successful run's `CatalystStudio-Windows-x64` artifact, extract the ZIP and double-click the EXE; no Python installation is needed for Studio itself. Source developers can still use `./launch-studio.ps1`. See [Studio usage and limitations](docs/studio.md).
@@ -203,3 +203,7 @@ Opt-in C/C++ `constexpr` and Python integer assignment tuning extend the existin
 - v0.7+ — broader source transformation, production workload integration and physical validation
 
 No license has been selected yet.
+
+### Windows executable in main
+
+A normal clone of `main` includes the verified `CatalystStudio.exe` at the repository root. Double-click it; no Python installation is required to open Studio. `SHA256.txt` and `SOURCE_COMMIT.txt` identify the published binary. The executable represents the last successful Windows build; source may advance before the next verified binary is published. Download the EXE directly from [main](https://github.com/SSTGxf/Catalyst/blob/main/CatalystStudio.exe) if you do not need the source. The old `windows-exe` branch is archival.

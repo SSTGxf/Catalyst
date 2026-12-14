@@ -1,7 +1,7 @@
 name: Catalyst Studio Windows EXE
 on:
   push:
-    branches: [v0.8.0-studio, main]
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -58,7 +58,7 @@ jobs:
 
   publish-repository-exe:
     needs: windows-exe
-    if: github.ref == 'refs/heads/v0.8.0-studio' || github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main'
     runs-on: windows-latest
     permissions:
       contents: write
@@ -90,38 +90,26 @@ jobs:
           Check-Git
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           Check-Git
-          git ls-remote --exit-code --heads origin refs/heads/windows-exe
-          $exists = $LASTEXITCODE
-          if ($exists -eq 0) {
-            git fetch origin refs/heads/windows-exe:refs/remotes/origin/windows-exe
-            Check-Git
-            git switch --detach refs/remotes/origin/windows-exe
-            Check-Git
-          } elseif ($exists -eq 2) {
-            git switch --orphan windows-exe
-            Check-Git
-          } else { throw "Unable to inspect binary branch" }
+          # Never replace a newer source revision's binary with an older build.
+          git fetch origin refs/heads/main:refs/remotes/origin/main
+          Check-Git
+          $head = (git rev-parse refs/remotes/origin/main).Trim()
+          Check-Git
+          if ($head -ne $env:GITHUB_SHA) {
+            Write-Host "Main advanced during compilation; skip stale publication."
+            exit 0
+          }
+          git switch --detach $env:GITHUB_SHA
+          Check-Git
           Copy-Item $source "CatalystStudio.exe" -Force
           Set-Content -Encoding ascii SHA256.txt "$hash  CatalystStudio.exe"
           Set-Content -Encoding ascii SOURCE_COMMIT.txt "$env:GITHUB_SHA"
-          @"
-          # Catalyst Studio - Windows x64
-          
-          Download CatalystStudio.exe from this branch and double-click it.
-          No separate Python installation is required to open Studio.
-          Git and target-specific toolchains remain external requirements.
-          This unsigned binary passed the Windows frozen engine and GUI smoke tests.
-          
-          Source commit: $env:GITHUB_SHA
-          Workflow run: https://github.com/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID
-          SHA256: $hash
-          "@ | Set-Content -Encoding utf8 README.md
-          git add -- CatalystStudio.exe SHA256.txt SOURCE_COMMIT.txt README.md
+          git add -f -- CatalystStudio.exe SHA256.txt SOURCE_COMMIT.txt
           Check-Git
           git diff --cached --quiet
           if ($LASTEXITCODE -eq 0) { exit 0 }
           if ($LASTEXITCODE -ne 1) { throw "Unable to inspect publication changes" }
-          git commit -m "Publish verified Windows x64 executable from $env:GITHUB_SHA"
+          git commit -m "Publish verified Windows x64 executable from $env:GITHUB_SHA [skip ci]"
           Check-Git
-          git push origin HEAD:refs/heads/windows-exe
+          git push origin HEAD:refs/heads/main
           Check-Git
