@@ -18,3 +18,5 @@ android {
     // AGP invokes NDK glslc on src/main/shaders and packages assets/shaders/*.spv.
     defaultConfig { shaders { glslcArgs.addAll(['-O', '-DTILE_M=32', '-DNATIVE_HALF=0']) } }
 }
+
+dependencies { testImplementation 'junit:junit:4.13.2' }
