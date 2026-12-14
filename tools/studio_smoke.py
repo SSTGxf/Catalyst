@@ -15,6 +15,15 @@ with tempfile.TemporaryDirectory() as td:
     w.show()
     app.processEvents()
     assert w.metrics["Best Time"].text()=="—"
+    assert "No native" in w.native_status.text()
+    import json
+    native=Path(td)/"Catalyst-Pinyon-old"/"report.json"
+    native.parent.mkdir()
+    native.write_text(json.dumps({"mode":"pinyon_native","status":"baseline_only","version":"0.9.5","backend":"vulkan","baseline":[{"present_hz":49.0,"median_frame_us":20000,"p95_frame_us":30000,"p99_frame_us":40000}],"baseline_build":{"cpu_baseline":"fma"}}),encoding="utf-8")
+    w.reload_native()
+    assert "Baseline measured" in w.native_status.text()
+    assert w.native_metrics.item(0,1).text()=="49.00 Hz"
+    assert w.native_metrics.item(0,2).text()=="—"
     w.projects=[{"id":"test","name":"Fixture","repo":td,"config":"","mutations":""}]
     w.save_projects()
     w.refresh_projects(0)

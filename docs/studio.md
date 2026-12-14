@@ -57,3 +57,8 @@ Discovery plans pin the exact reviewed commit and enable one retry for baseline 
 ## v0.8.7–v0.8.9
 
 Benchmarks is a separate source-independent page; it records finite executable workload comparisons and optional sensor passes without applying changes. See [application benchmarking](application-benchmark.md) and [reviewed automatic refinement](v0.8.9.md). New source changes require successful CI and physical validation before claiming readiness.
+
+
+## v0.9.8 native experiment dashboard
+
+The Dashboard has an independent native Pinyon results panel. It discovers older reports under the standard Studio storage directory and remembers new report locations (including external output disks). Use Import report for older reports stored elsewhere. The picker selects historical runs, and View report opens raw JSON without rerunning the benchmark. Reports are not assigned to the currently selected source project. The comparison table uses median paired measurements from the last completed phase, not the initial calibration runs; baseline-only reports show no candidate measurements. Rejected candidates remain visible, but only two passing phases can produce a confirmed P99 speedup. The panel distinguishes presentation rate (Hz) from display FPS, frame-time changes, original/candidate visual status and timing stability. Native stage messages update while running. Full compiler output remains in build.log; continuous compiler percentage is not implemented.

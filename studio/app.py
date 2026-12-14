@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QLineEdit, QMessageBox, QScrollArea, QSizePolicy, QMenu, QStackedWidget, QSpinBox, QCheckBox
 )
 from .model import read_json, load_run, patch_text, visual_parity
+from .native_results import history as native_history, remember as remember_native, load_summary as native_summary
 
 ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
 FROZEN = getattr(sys, "frozen", False)
@@ -261,6 +262,10 @@ class Studio(QMainWindow):
         self.folder = None
         self.discovery = {}
         self.run_data = {}
+        self.native_rows=[]
+        self.pinyon_report=None
+        self.pinyon_stage=""
+        self.pinyon_log_tail=""
         self.selected_id = None
         self.proc = QProcess(self)
         self.proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
@@ -293,7 +298,7 @@ class Studio(QMainWindow):
         brandbox.addWidget(label("Optimization Engine for High-Performance Computing","muted"))
         top.addLayout(brandbox)
         top.addStretch()
-        top.addWidget(label("v0.9.7  •  adaptive visual validation","muted"))
+        top.addWidget(label("v0.9.8  •  native experiment dashboard","muted"))
         top.setContentsMargins(12,4,12,4)
         outer.addLayout(top)
         body = QHBoxLayout()
@@ -343,11 +348,36 @@ class Studio(QMainWindow):
         main.addLayout(head)
         self.cards = QHBoxLayout()
         main.addLayout(self.cards)
+        self.native_panel, nl=panel("P  Native experiments · Pinyon")
+        native_controls=QHBoxLayout()
+        self.native_picker=QComboBox()
+        self.native_picker.currentIndexChanged.connect(self.render_native)
+        native_controls.addWidget(self.native_picker,1)
+        native_import=QPushButton("Import report")
+        native_import.clicked.connect(self.import_native)
+        native_controls.addWidget(native_import)
+        self.native_open=QPushButton("View report")
+        self.native_open.clicked.connect(self.view_native)
+        native_controls.addWidget(self.native_open)
+        nl.addLayout(native_controls)
+        self.native_status=label("No native experiments yet.","metric")
+        self.native_status.setWordWrap(True)
+        nl.addWidget(self.native_status)
+        self.native_progress=label("","muted"); self.native_progress.setWordWrap(True)
+        nl.addWidget(self.native_progress)
+        self.native_metrics=table(["Metric","Original","Candidate","Change"])
+        self.native_metrics.setMinimumHeight(145)
+        self.native_metrics.setMaximumHeight(165)
+        nl.addWidget(self.native_metrics)
+        self.native_detail=label("Run Pinyon or import a previous report. Native results are separate from project patch searches.","muted")
+        self.native_detail.setWordWrap(True)
+        nl.addWidget(self.native_detail)
+        main.addWidget(self.native_panel)
         grid = QGridLayout()
         grid.setColumnStretch(0, 3)
         grid.setColumnStretch(1, 2)
         main.addLayout(grid, 3)
-        performance, pl = panel("⌁  Performance Overview")
+        performance, pl = panel("⌁  Project optimization · Performance Overview")
         self.plot = Plot()
         self.plot.setMinimumHeight(110)
         pl.addWidget(self.plot,1)
@@ -418,6 +448,7 @@ class Studio(QMainWindow):
         self.log.setReadOnly(True)
         self.log.setMaximumBlockCount(3000)
         self.build_pages()
+        self.reload_native()
         self.refresh_projects()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh)
@@ -828,7 +859,10 @@ class Studio(QMainWindow):
         self.export_patch_button.setEnabled(bool(self.run_data.get("completed")) and not busy)
         budget=self.run_data.get("report",{}).get("budget",{})
         elapsed=int(time.monotonic()-self.started_at) if self.started_at and busy else int(budget.get("elapsed_seconds",0))
-        self.progress_info.setText(f"Completed candidates: {len(self.run_data.get('rows',[]))} · Elapsed: {elapsed}s · {budget.get('stop_reason','Running' if busy else 'Idle')}")
+        if self.mode=="Pinyon":
+            self.progress_info.setText(f"{self.pinyon_stage} · Elapsed: {elapsed}s")
+        else:
+            self.progress_info.setText(f"Completed candidates: {len(self.run_data.get('rows',[]))} · Elapsed: {elapsed}s · {budget.get('stop_reason','Running' if busy else 'Idle')}")
         self.live_status.setText(self.status.text())
         self.optimizer_plot.data=self.run_data
         self.optimizer_plot.update()
@@ -995,9 +1029,80 @@ class Studio(QMainWindow):
             if launcher: cfg["launcher"]=launcher
             if optimize: cfg["source"]=source
             config.write_text(json.dumps(cfg),encoding="utf-8")
+            remember_native(self.store,report)
+            self.pinyon_report=report
+            self.pinyon_stage="Starting native experiment"
+            self.pinyon_log_tail=""
+            self.native_progress.setText(self.pinyon_stage)
             self.pinyon_result.setPlainText("Native experiment: "+str(folder))
             self.launch("Pinyon",["--runtime-pinyon",str(config),"--report",str(report)])
         except (OSError,ValueError) as exc: self.pinyon_result.setPlainText(str(exc))
+
+    def reload_native(self,selected=None):
+        current=selected or self.native_picker.currentData()
+        self.native_rows=native_history(self.store)
+        self.native_picker.blockSignals(True)
+        self.native_picker.clear()
+        for entry in self.native_rows:
+            m=entry["summary"]
+            stamp=datetime.fromtimestamp(entry["modified"]).strftime("%Y-%m-%d %H:%M")
+            self.native_picker.addItem(f"{stamp} · {m['backend']} · {m['status']}",entry["path"])
+        index=self.native_picker.findData(str(current)) if current else -1
+        self.native_picker.setCurrentIndex(max(0,index))
+        self.native_picker.blockSignals(False)
+        self.render_native()
+
+    def selected_native(self):
+        i=self.native_picker.currentIndex()
+        return self.native_rows[i] if 0<=i<len(self.native_rows) else None
+
+    def render_native(self,*_):
+        entry=self.selected_native()
+        self.native_open.setEnabled(entry is not None)
+        self.native_metrics.setVisible(entry is not None)
+        if entry is None:
+            self.native_status.setText("No native experiments yet")
+            self.native_detail.setText("Run Pinyon or import a previous report. Native results are separate from project patch searches.")
+            return
+        m=entry["summary"]
+        confirmed=m["confirmed_speedup"]
+        observed=m["observed_speedup"]
+        gain=(" · Confirmed P99 speedup "+fmt(confirmed,"%")) if confirmed is not None else (
+              " · Observed P99 speedup "+fmt(observed,"%")+" (not confirmed)" if observed is not None else "")
+        self.native_status.setText(m["status"]+gain)
+        self.native_status.setStyleSheet("color:"+GREEN if m["approved"] else "")
+        fill(self.native_metrics,[(r["metric"],fmt(r["baseline"]," "+r["unit"]),fmt(r["candidate"]," "+r["unit"]),
+             "—" if r["delta_percent"] is None else f"{r['delta_percent']:+.2f}%") for r in m["rows"]])
+        for i,r in enumerate(m["rows"]):
+            if r["delta_percent"] is not None and r["delta_percent"]!=0:
+                self.native_metrics.item(i,3).setForeground(QColor(GREEN if r["better"] else "#ff7777"))
+        stable="Passed" if m["stable"] is True else ("Failed" if m["stable"] is False else "Not measured")
+        scope=f"Phase {m['phase_count']} (matched trials)" if m["phase_count"] else "Calibration baseline"
+        self.native_detail.setText(
+            f"Pinyon {m['version']} · {m['backend']} · {m['baseline_profile']} → {m['candidate_profile']} · {scope}\n"
+            f"{m['candidate_count']} built candidate · {m['total_sessions']} game sessions · Original visual: {m['baseline_visual']} · Candidate visual: {m['candidate_visual']} · Timing stability: {stable}\n"
+            "Presentation rate is not display FPS. Negative frame-time change is better. Rejected measurements are not approved gains.")
+
+    def import_native(self):
+        path,_=QFileDialog.getOpenFileName(self,"Import native Pinyon report",str(self.store),"JSON report (*.json)")
+        if not path: return
+        if native_summary(path) is None:
+            QMessageBox.warning(self,"Invalid report","Select a completed native Pinyon report.json.")
+            return
+        try:
+            remember_native(self.store,path)
+            self.reload_native(Path(path).resolve())
+        except OSError as exc: QMessageBox.warning(self,"Report index",str(exc))
+
+    def view_native(self):
+        entry=self.selected_native()
+        if not entry: return
+        report=read_json(entry["path"])
+        if report is None:
+            QMessageBox.warning(self,"Report unavailable","The original report file was moved or removed.")
+            return
+        self.navigate("Pinyon")
+        self.pinyon_result.setPlainText("Report: "+entry["path"]+"\n"+json.dumps(report,indent=2))
 
     def compare_runtime(self):
         if self.mode or os.name!="nt": return
@@ -1177,6 +1282,14 @@ class Studio(QMainWindow):
         text=bytes(self.proc.readAllStandardOutput()).decode("utf-8",errors="replace")
         self.log.moveCursor(QTextCursor.MoveOperation.End)
         self.log.insertPlainText(text)
+        if self.mode=="Pinyon":
+            lines=(self.pinyon_log_tail+text).split("\n")
+            self.pinyon_log_tail=lines.pop()[-4096:]
+            for line in lines:
+                if line.startswith("Pinyon: "):
+                    self.pinyon_stage=line.strip()
+                    self.native_progress.setText(self.pinyon_stage)
+                    self.pinyon_result.appendPlainText(self.pinyon_stage)
         if self.mode=="Optimization" and self.folder:
             with (self.folder/"engine.log").open("a",encoding="utf-8") as log: log.write(text)
 
@@ -1200,7 +1313,15 @@ class Studio(QMainWindow):
         if self.mode=="Runtime":
             self.car_result.setPlainText(self.log.toPlainText())
         if self.mode=="Pinyon":
-            self.pinyon_result.setPlainText(self.log.toPlainText())
+            report=self.pinyon_report
+            summary=native_summary(report) if report else None
+            self.reload_native(report if summary else None)
+            self.native_progress.setText("")
+            if summary:
+                self.pinyon_result.setPlainText(summary["status"]+"\n"+self.native_detail.text()+"\n\nFull report: "+str(report)+"\nSee Dashboard for measured timings.")
+            else:
+                self.pinyon_result.setPlainText(self.log.toPlainText())
+                self.native_progress.setText("Latest native run ended without a completed report; see Pinyon log.")
         if self.mode=="Benchmark":
             self.refresh_benchmark_history()
             self.app_result.setPlainText(("Report: "+str(self.app_report)+"\n"+self.app_report.read_text(encoding="utf-8")) if code==0 and self.app_report.is_file() else self.log.toPlainText())

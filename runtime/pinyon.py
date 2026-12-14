@@ -332,6 +332,7 @@ def run(config,output):
                            "Trusted upstream launcher may update ordinary installation caches; the live profile is not passed to it."]}
     candidate_hash=None
     def trial(p,label,index):
+        print(f"Pinyon: {label} run {index}/{count}",flush=True)
         if fingerprint(p/ROUTE)!=route_hash: raise RuntimeError("Native scenario changed")
         if fingerprint(root/BUILD/EXE)!=baseline_hash: raise RuntimeError("Original executable changed")
         expected_hash=baseline_hash if p==root else candidate_hash
@@ -374,8 +375,10 @@ def run(config,output):
     old=original.get("cpu_baseline")
     profile="sse4.1" if old=="fma" else "auto"
     ps=Path(os.environ.get("SystemRoot","C:/Windows"))/"System32/WindowsPowerShell/v1.0/powershell.exe"
+    print("Pinyon: compiling candidate ("+profile+"); detailed output in build.log",flush=True)
     command([ps,"-NoProfile","-ExecutionPolicy","Bypass","-File",candidate/"tools/build-preview.ps1",
              "-CpuBaseline",profile],candidate,root_out/"build.log",7200)
+    print("Pinyon: candidate compilation finished; verifying build",flush=True)
     new=metadata(candidate)
     candidate_hash=fingerprint(candidate/BUILD/EXE)
     result["candidate_build"]=new
@@ -389,6 +392,7 @@ def run(config,output):
         for i in range(count):
             for p,label,rows in ((root,"baseline",b),(candidate,"candidate",c)) if i%2==0 else ((candidate,"candidate",c),(root,"baseline",b)):
                 rows.append(trial(p,f"phase{phase}-{label}",i+1))
+        print(f"Pinyon: phase {phase} visual and timing evaluation",flush=True)
         visual=[visual_check(r) for r in b+c]
         primary=compare([r["p99_frame_us"] for r in b],[r["p99_frame_us"] for r in c],False)
         regressions={k:statistics.median(r[k] for r in c)/statistics.median(r[k] for r in b)-1
