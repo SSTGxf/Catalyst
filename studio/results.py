@@ -6,7 +6,7 @@ from pathlib import Path
 from .model import read_json, load_run, number, visual_parity
 from .native_results import summarize
 
-MODES = ("Optimization", "Benchmark", "Runtime", "Discovery", "Profile", "Import", "Publish", "Comparison", "Repository", "PR Status", "Release", "Legacy native")
+MODES = ("Optimization", "Benchmark", "Runtime", "Discovery", "Profile", "Import", "Publish", "Comparison", "Repository", "PR Status", "Release", "Artifact", "Legacy native")
 
 def save(store, entry):
     root = Path(store)/"dashboard-runs"
@@ -72,7 +72,7 @@ def history(store, projects=(), active=None):
     for p in (store/"imports").glob("*/import.json"): add(p,"Import")
     for p in (store/"publications").glob("*/report.json"): add(p,"Publish")
     for p in (store/"comparisons").glob("*/report.json"): add(p,"Comparison")
-    for folder,mode in (("repository-checks","Repository"),("pr-checks","PR Status"),("release-checks","Release")):
+    for folder,mode in (("repository-checks","Repository"),("pr-checks","PR Status"),("release-checks","Release"),("artifact-exports","Artifact")):
         for p in (store/folder).glob("*/report.json"): add(p,mode)
     for p in (store/"profiles").glob("*/*/report.json"): add(p,"Profile",names.get(p.parent.parent.name,""))
     return sorted(entries,key=lambda r:r.get("timestamp",0),reverse=True)
@@ -181,6 +181,12 @@ def details(entry):
         row("Pull request",note=str(r.get("status"))+" · "+str(r.get("pull_request","")))
     elif mode=="Release" and r:
         row("Official release",note=str(r.get("tag",""))+" · "+str(r.get("release_url","")))
+    elif mode=="Artifact" and r:
+        from .model import timing
+        for i,trial in enumerate(r.get("trials",[])):
+            assessment=trial.get("assessment",{}); evidence=trial.get("evidence",{})
+            row("Rebuild trial "+str(i+1),timing(evidence,"baseline"),timing(evidence,"candidate"),assessment.get("time_reduction_percent"),str(assessment.get("decision"))+" · tests "+check(evidence.get("configured_tests_passed")),"ms")
+        row("Artifact",note=str(r.get("status"))+" · "+str(r.get("artifact_sha256","")))
     elif mode=="Comparison" and r:
         row(str(r.get("metric","Historical baseline")),r.get("baseline_ms"),r.get("candidate_ms"),r.get("change_percent"),
             str(r.get("signal",""))+" · positive change means slower","ms")
@@ -223,6 +229,10 @@ def presentation(entry,rows,report):
         out["validation"]=("Not verified","Standalone benchmark correctness")
     elif mode=="Runtime":
         out["validation"]=(check(r.get("visual_parity",{}).get("passed")),"Sampled visual parity only")
+    elif mode=="Artifact":
+        out["confirmed"]=r.get("status")=="revalidated_export"
+        out["validation"]=("Revalidated" if out["confirmed"] else "Not exported",str(r.get("status","")))
+        if len(r.get("trials",[]))>=2: primary=rows[1]
     elif mode=="Comparison":
         out["validation"]=("Historical evidence",str(r.get("status","")))
     elif mode=="Profile":
@@ -232,7 +242,7 @@ def presentation(entry,rows,report):
     out["original"]=(primary[1],primary[0])
     out["candidate"]=(primary[2],primary[0])
     out["change"]=(primary[3],"Independently confirmed" if out["confirmed"] else "Descriptive / not confirmed")
-    if mode in ("Benchmark","Runtime","Legacy native","Profile","Comparison"):
+    if mode in ("Benchmark","Runtime","Legacy native","Profile","Comparison","Artifact"):
         def extract(value):
             try: return float(value.split()[0].replace(",",""))
             except (ValueError,IndexError): return None
@@ -240,6 +250,6 @@ def presentation(entry,rows,report):
         if original is not None or candidate is not None:
             out["plot"]={"series":[{"label":"Original","value":original,"confirmed":False},{"label":"Candidate","value":candidate,"confirmed":out["confirmed"]}],"caption":primary[0]+" · measured comparison"}
             out["graph_hint"]="Measured comparison · "+primary[0]
-    if mode not in ("Optimization","Legacy native","Benchmark","Runtime","Profile","Comparison"):
+    if mode not in ("Optimization","Legacy native","Benchmark","Runtime","Profile","Comparison","Artifact"):
         out["original"]=out["candidate"]=out["change"]=("—","No comparative performance metric")
     return out

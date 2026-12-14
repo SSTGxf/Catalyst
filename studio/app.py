@@ -1030,6 +1030,7 @@ class Studio(QMainWindow):
         patch.addWidget(self.patch_detail,1)
         self.export_patch_button=action(patch,"Export selected verified patch",self.export_patch)
         self.publish_button=action(patch,"Publish candidate to new GitHub branch / PR",self.publish_candidate)
+        self.artifact_button=action(patch,"Rebuild, revalidate and export artifact",self.export_artifact)
         history=page("Experiment Log","Browse measured candidate results and earlier runs.")
         history.addWidget(label("Candidate history for selected run","section"))
         self.history_detail=table(["#","Configuration","Change","Result (ms)","Δ vs. baseline","Validation","Status"])
@@ -1153,6 +1154,7 @@ class Studio(QMainWindow):
         can_remote=bool(self.project and self.project.get("github_auth") and self.project.get("github_branch")) and not busy and not self.queue_running
         self.remote_button.setEnabled(can_remote); self.remote_watch.setEnabled(can_remote)
         self.release_button.setEnabled(not busy and not self.queue_running)
+        self.artifact_button.setEnabled(bool(self.run_data.get("completed") and self.run_data.get("best")) and not busy and not self.queue_running)
         self.compare_reports_button.setEnabled(not busy and not self.queue_running)
         self.discovery_button.setEnabled(bool(self.project) and not busy and not self.queue_running)
         self.optimizer_button.setEnabled(bool(self.project) and not busy and not self.queue_running)
@@ -1573,6 +1575,20 @@ class Studio(QMainWindow):
             QMessageBox.information(self,"PR status","No pull request was created for this publication."); return
         root=self.store/"pr-checks"/uuid.uuid4().hex; root.mkdir(parents=True)
         self.launch("PR Status",["--github-pr",url,"--report",str(root/"report.json")])
+
+    def export_artifact(self):
+        if self.mode or self.queue_running or not self.folder or not self.run_data.get("completed"): return
+        item=next((r for r in self.run_data.get("rows",[]) if r["id"]==self.selected_id),None) or self.run_data.get("best")
+        if not item or item.get("decision")!="review_required": return
+        from PySide6.QtWidgets import QInputDialog
+        artifact,ok=QInputDialog.getText(self,"Rebuild verified candidate","Relative benchmark executable (e.g. catalyst-build/Release/app.exe)")
+        if not ok or not artifact.strip(): return
+        dest=QFileDialog.getSaveFileName(self,"Export revalidated artifact","candidate.zip","ZIP (*.zip)")[0]
+        if not dest: return
+        if QMessageBox.question(self,"Approve isolated rebuild","Rebuild the original and selected candidate twice using the measured configuration. Export only if fresh paired validation and performance confirmation pass. No change is applied to the original repository.")!=QMessageBox.StandardButton.Yes: return
+        root=self.store/"artifact-exports"/uuid.uuid4().hex; root.mkdir(parents=True)
+        self.navigate("Live Monitor")
+        self.launch("Artifact",["--export-build",str(self.folder),item["id"],artifact.strip(),dest,"--report",str(root/"report.json")])
 
     def compare_saved_reports(self):
         if self.mode or self.queue_running: return
