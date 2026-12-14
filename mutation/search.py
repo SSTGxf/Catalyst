@@ -204,6 +204,11 @@ def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=N
         anchor=baseline_anchor(baseline_report)
         if not math.isfinite(anchor) or anchor<=0:
             raise ValueError("Invalid baseline anchor")
+        if resume_from or "max_baseline_drift_percent" in manifest:
+            noise=(baseline_report["gpu_objective"]["metrics"]["baseline"]["total"]["relative_mad"] if gpu else
+                   baseline_report["revisions"]["baseline"]["mad_seconds"]/anchor)
+            if noise>manifest["max_relative_mad"]:
+                raise RuntimeError("Baseline anchor is unstable; see baseline-attempt report")
         (output/"recovery-state.json").write_text(json.dumps({"fingerprint":plan["recovery_fingerprint"],"baseline_anchor":anchor,"device":device_identity(baseline_report)},indent=2),encoding="utf-8")
         recovered={}
         if resume_from:
@@ -338,17 +343,16 @@ def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=N
             for item in ranked[:manifest["finalists"]]:
                 row=next(r for r in records if r["id"]==item["id"])
                 if not budget_available():
-                    finalists.append({"id":row["id"],"decision":"budget_exhausted"})
-                    continue
-                experiment_count+=1
-                try:
-                    report=experiment(str(clone),cfg,sha,row["commit"])
-                    trial=assess_trial(report,manifest,anchor,assess)
-                    row["finalist_measurements"]=report
-                    row["finalist"]=trial
-                except (OSError,ValueError,RuntimeError,subprocess.TimeoutExpired) as exc:
-                    trial={"decision":"experiment_failed","error":str(exc)[-8192:]}
-                    row["finalist"]=trial
+                    trial={"decision":"budget_exhausted"}
+                else:
+                    experiment_count+=1
+                    try:
+                        report=experiment(str(clone),cfg,sha,row["commit"])
+                        trial=assess_trial(report,manifest,anchor,assess)
+                        row["finalist_measurements"]=report
+                    except (OSError,ValueError,RuntimeError,subprocess.TimeoutExpired) as exc:
+                        trial={"decision":"experiment_failed","error":str(exc)[-8192:]}
+                row["finalist"]=trial
                 finalists.append({"id":row["id"],"decision":trial["decision"]})
                 if trial["decision"]!="promising":
                     row["decision"]="finalist_rejected"
