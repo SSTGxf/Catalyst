@@ -244,7 +244,7 @@ class Studio(QMainWindow):
         self.proc.errorOccurred.connect(self.process_error)
         self.mode = None
         self.started_at=None
-        self.last_gpu_sample=0
+        self.last_gpu_sample=time.monotonic()
         self.gpu_process=QProcess(self)
         self.gpu_process.finished.connect(self.gpu_done)
         self.active_plan = None
@@ -627,7 +627,7 @@ class Studio(QMainWindow):
         self.settings_status.setText("Settings saved. Storage: "+str(self.store))
 
     def refresh_inventory(self):
-        if self.inventory.state()==QProcess.ProcessState.NotRunning:
+        if not self.mode and self.inventory.state()==QProcess.ProcessState.NotRunning:
             configure_engine(self.inventory,["--inventory"])
             self.inventory.start()
 
@@ -715,8 +715,8 @@ class Studio(QMainWindow):
     def review_configuration(self):
         if not self.project or self.proc.state()!=QProcess.ProcessState.NotRunning: return
         p=self.project
-        cfg=self.discovery.get("proposed_config") or (read_json(p["config"],{}) if p.get("config") else {})
-        manifest=self.discovery.get("proposed_manifest") or (read_json(p["mutations"],{}) if p.get("mutations") else {})
+        cfg=(read_json(p["config"],{}) if p.get("config") else None) or self.discovery.get("proposed_config") or {}
+        manifest=(read_json(p["mutations"],{}) if p.get("mutations") else None) or self.discovery.get("proposed_manifest") or {}
         dialog=QDialog(self); dialog.setWindowTitle("Review trusted experiment and mutations"); dialog.resize(900,650)
         layout=QVBoxLayout(dialog)
         warning=label("Review executable argument arrays, correctness tests and opt-in mutation sites. Saving does not execute any commands.","muted"); warning.setWordWrap(True); layout.addWidget(warning)
@@ -747,14 +747,18 @@ class Studio(QMainWindow):
 
     def request_stop(self):
         if self.mode=="Optimization" and self.folder:
-            (self.folder/"stop.request").touch()
+            try: (self.folder/"stop.request").touch()
+            except OSError as exc:
+                QMessageBox.warning(self,"Stop request failed",str(exc)); return
             self.status.setText("● Stop requested — finishing current candidate")
             self.refresh_page_state()
 
     def export_report(self):
         if not self.folder or not (self.folder/"report.json").is_file(): return
         destination=QFileDialog.getSaveFileName(self,"Export report","catalyst-report.json","JSON (*.json)")[0]
-        if destination: shutil.copyfile(self.folder/"report.json",destination)
+        if destination:
+            try: shutil.copyfile(self.folder/"report.json",destination)
+            except OSError as exc: QMessageBox.warning(self,"Export failed",str(exc))
 
     def export_patch(self):
         if not self.folder or not self.run_data.get("completed") or self.mode: return
@@ -765,7 +769,9 @@ class Studio(QMainWindow):
         except (ValueError,OSError) as exc:
             QMessageBox.warning(self,"Patch unavailable",str(exc)); return
         destination=QFileDialog.getSaveFileName(self,"Export verified patch",item["id"]+".patch","Patch (*.patch)")[0]
-        if destination: shutil.copyfile(source,destination)
+        if destination:
+            try: shutil.copyfile(source,destination)
+            except OSError as exc: QMessageBox.warning(self,"Export failed",str(exc))
 
     def open_folder(self):
         if self.folder:
@@ -775,6 +781,9 @@ class Studio(QMainWindow):
 
     def optimize(self,resume=False):
         if self.proc.state()!=QProcess.ProcessState.NotRunning: return
+        if self.gpu_process.state()!=QProcess.ProcessState.NotRunning or self.inventory.state()!=QProcess.ProcessState.NotRunning:
+            self.status.setText("● Hardware sample in progress; start again when it finishes")
+            return
         if not self.project:
             self.add_project()
             return
@@ -836,6 +845,7 @@ class Studio(QMainWindow):
         self.start.setEnabled(True)
         self.combo.setEnabled(True)
         self.mode=None
+        self.last_gpu_sample=0
         self.refresh()
 
     def render_discovery(self):

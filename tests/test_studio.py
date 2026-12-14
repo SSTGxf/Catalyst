@@ -30,3 +30,20 @@ class StudioModelTests(unittest.TestCase):
                     "candidates":[],"objective":"dispatch"}
             (root/"report.json").write_text(json.dumps(report),encoding="utf-8")
             self.assertEqual(load_run(root)["baseline"],8)
+
+
+class PatchExportTests(unittest.TestCase):
+    def test_checksum_and_path(self):
+        import hashlib
+        from studio.model import verified_patch
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)
+            (root/"patches").mkdir()
+            patch=root/"patches"/"test.patch"
+            patch.write_bytes(b"fixture")
+            item={"decision":"review_required","patch":"test.patch","raw":{"patch_sha256":hashlib.sha256(b"fixture").hexdigest()}}
+            self.assertEqual(verified_patch(root,item),patch.resolve())
+            patch.write_bytes(b"changed")
+            with self.assertRaises(ValueError): verified_patch(root,item)
+            item["patch"]="../test.patch"
+            with self.assertRaises(ValueError): verified_patch(root,item)

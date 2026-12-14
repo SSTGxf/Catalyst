@@ -89,6 +89,23 @@ class SearchRecoveryTests(unittest.TestCase):
         self.git("apply","--check",str(self.root/"out"/winner["patch"]))
         self.assertEqual(self.git("status","--porcelain"),"")
 
+    def test_cooperative_stop_finishes_current_candidate(self):
+        stop=self.root/"stop.request"
+        calls=0
+        def experiment(repo,cfg,base,candidate):
+            nonlocal calls
+            if not candidate: return fake_report()
+            calls+=1
+            if calls==1: stop.touch()
+            return fake_report(1)
+        r=search(str(self.repo),self.cfg,self.sha,self.manifest(),self.root/"out",catalyst.run,experiment,stop_file=stop)
+        self.assertEqual(r["budget"]["stop_reason"],"user_stop_requested")
+        self.assertEqual(r["generated"],1)
+        self.assertEqual(calls,2)
+        self.assertEqual(r["review_required"],1)
+        self.assertTrue((self.root/"out"/"progress.json").is_file())
+        self.assertEqual(self.git("status","--porcelain"),"")
+
     def test_finalist_rejection_quarantines_patch(self):
         calls=0
         def experiment(repo,cfg,base,candidate):
