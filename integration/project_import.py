@@ -135,7 +135,7 @@ def extract_zip(source,target,budget):
                     dst.chmod(0o755)
     return strip
 
-def git_call(cwd,*args,timeout=60,allow_failure=False):
+def git_call(cwd,*args,timeout=60,allow_failure=False,github_auth=False):
     # Ignore inherited Git overrides, global filters, templates, and hooks.
     env={k:v for k,v in os.environ.items() if not k.upper().startswith("GIT_")}
     env.update(GIT_CONFIG_NOSYSTEM="1",GIT_CONFIG_GLOBAL=os.devnull,
@@ -143,6 +143,11 @@ def git_call(cwd,*args,timeout=60,allow_failure=False):
     cmd=[find_git(),"-c","core.hooksPath="+os.devnull,"-c","core.fsmonitor=false",
          "-c","core.autocrlf=false","-c","protocol.file.allow=never",
          "-c","protocol.ext.allow=never","-C",str(cwd),*args]
+    if github_auth:
+        if not shutil.which("gh"): raise ValueError("Install GitHub CLI and sign in first.")
+        # Host-scoped helper; no credentials in clone URLs, process arguments or receipts.
+        cmd[1:1]=["-c","credential.helper=","-c","credential.https://github.com.helper=!gh auth git-credential","-c","http.followRedirects=false"]
+        env["GH_PROMPT_DISABLED"]="1"
     with tempfile.TemporaryFile() as log:
         result=subprocess.run(cmd,env=env,stdin=subprocess.DEVNULL,stdout=log,
                               stderr=subprocess.STDOUT,timeout=timeout)
@@ -163,11 +168,12 @@ def initialize(repo):
     git_call(repo,"-c","user.name=Catalyst Import","-c","user.email=import@catalyst.invalid",
              "-c","commit.gpgsign=false","commit","--quiet","-m","Catalyst source snapshot",timeout=180)
 
-def import_project(value,destination):
+def import_project(value,destination,branch=None,github_auth=False):
     """Create an import receipt and, for non-Git inputs, an isolated Git snapshot."""
     if not isinstance(value,str) or not value.strip():
         raise ValueError("Select a project source.")
     value=value.strip()
+    if (branch or github_auth) and "://" not in value: raise ValueError("Branch/auth options require a GitHub URL.")
     dest=Path(destination).expanduser().resolve()
     if dest.exists(): raise ValueError("Import destination already exists.")
     source=None
@@ -203,8 +209,16 @@ def import_project(value,destination):
         else:
             repo=staging/"repo"
             if kind=="github":
-                git_call(staging,"clone","--quiet","--no-recurse-submodules","--",original,str(repo),timeout=180)
-                warnings.append("GitHub clone uses the default branch; submodules are not initialized.")
+                options=[]
+                if branch:
+                    if not isinstance(branch,str) or branch.startswith("-"): raise ValueError("Invalid branch name")
+                    git_call(staging,"check-ref-format","refs/heads/"+branch)
+                    options=["--branch",branch,"--single-branch"]
+                if github_auth:
+                    git_call(staging,"clone","--quiet","--no-recurse-submodules",*options,"--",original,str(repo),timeout=600,github_auth=True)
+                else:
+                    git_call(staging,"clone","--quiet","--no-recurse-submodules",*options,"--",original,str(repo),timeout=180)
+                warnings.append("GitHub clone uses the selected or default branch; submodules are not initialized.")
             else:
                 repo.mkdir()
                 if kind=="zip":
@@ -228,6 +242,7 @@ def import_project(value,destination):
         receipt={"schema_version":1,"kind":kind,"source":original,"repo":repo_path,
                  "baseline":head,"warnings":warnings,"suggestions":suggestions,
                  "snapshot_entries":budget.count,"snapshot_bytes":budget.size}
+        if kind=="github": receipt["branch"]=git_call(repo,"symbolic-ref","--short","HEAD")
         (staging/"import.json").write_text(json.dumps(receipt,indent=2),encoding="utf-8")
         staging.rename(dest)
         return receipt

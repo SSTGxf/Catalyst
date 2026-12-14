@@ -70,3 +70,7 @@ The sidebar groups all existing pages into Workspace, Optimize, Benchmark, Resul
 ## Unified experiment results
 
 The dashboard lists Studio-launched project optimizations, standalone application benchmarks, runtime comparisons/recordings, native Pinyon experiments, discovery scans and imports. Select a run to inspect measured summaries, rejected candidates and validation. Full original JSON and saved engine output are accessible from the panel. Failed or interrupted launches remain visible. Earlier reports are discovered in standard Studio directories and the native report index; older failed or external runs without retained evidence cannot be reconstructed. Full reports remain on disk even when previews are bounded. Engine checks and thresholds are unchanged.
+
+## v0.9.9 development
+
+See [v0.9.9 scope](v0.9.9.md). The project-specific Pinyon page and native dashboard panel are retired. Legacy native reports remain in unified results. Use Projects → Connect / browse GitHub, then review Discovery; Optimizer offers AutoPilot profiles and an approved in-session queue.

@@ -1,0 +1,59 @@
+"""Bounded presets for the existing validated search, and immutable queue plans."""
+import copy
+import json
+import tempfile
+from pathlib import Path
+from .model import read_json
+
+PRESETS = {
+    "Manifest default": None,
+    "Quick": (6, 24, 900, False),
+    "Balanced": (18, 80, 3600, True),
+    "Maximum": (48, 180, 14400, True),
+    "Evolution": (48, 200, 14400, True),
+}
+
+def apply_preset(manifest, name, store, project_id, environment_key=""):
+    if not isinstance(manifest,dict) or not manifest.get("files") or not manifest.get("rules"):
+        raise ValueError("Select a reviewed mutation manifest first.")
+    if name not in PRESETS: raise ValueError("Unknown AutoPilot profile")
+    result=copy.deepcopy(manifest)
+    preset=PRESETS[name]
+    if preset:
+        candidates,experiments,wall,refine=preset
+        result["max_candidates"]=candidates
+        result["max_experiments"]=min(experiments,result.get("max_experiments",experiments))
+        result["max_wall_seconds"]=min(wall,result.get("max_wall_seconds",wall))
+        result["pool_size"]=max(candidates,result.get("pool_size",128))
+        result["strategy"]="adaptive"
+        # Do not invent mutation sites or enlarge the reviewed combination depth.
+        if refine and result.get("max_changes",1)>1:
+            result["progressive_depth"]=True
+            result["iterative_refinement"]=True
+            result["parent_confirmation"]=True
+        result["adaptive_sampling"]=True
+    if environment_key:
+        if len(environment_key)>256: raise ValueError("Memory identity exceeds 256 characters")
+        result["history"]={"path":str((Path(store)/"knowledge"/(project_id+".sqlite")).resolve()),
+            "environment_key":environment_key,"defer_non_improved":False}
+    return result
+
+def prepare_job(store,project,manifest,baseline):
+    from integration.project_import import git_call
+    from catalyst import load_config
+    from mutation.search import load_manifest
+    path=Path(project.get("config",""))
+    if not path.is_file(): raise ValueError("Review and save a real experiment configuration first.")
+    cfg=load_config(path)
+    if not cfg["test"] or cfg["samples"]<5: raise ValueError("Queue requires tests and at least five samples")
+    sha=git_call(project["repo"],"rev-parse","--verify","--end-of-options",baseline+"^{commit}")
+    m=copy.deepcopy(manifest)
+    if m.get("expected_baseline") not in (None,sha): raise ValueError("Reviewed revision changed; rescan.")
+    m["expected_baseline"]=sha
+    with tempfile.TemporaryDirectory() as td:
+        p=Path(td)/"manifest.json"
+        p.write_text(json.dumps(m),encoding="utf-8")
+        load_manifest(p)
+    # Preserve the original JSON format; the CLI loads and validates it again.
+    return dict(project_id=project["id"],name=project["name"],repo=project["repo"],baseline=sha,
+                config=read_json(path),manifest=m)

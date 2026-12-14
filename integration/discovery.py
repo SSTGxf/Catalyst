@@ -102,9 +102,9 @@ def discover(repo,baseline="HEAD",benchmark=None,build_system=None,compiler_cach
                  "pytest.ini","setup.cfg","requirements.txt","vcpkg.json","conanfile.txt","conanfile.py","package.json"}
     def priority(p):
         x=PurePosixPath(p)
-        return (0 if x.name in descriptors or x.suffix in (".sln",".csproj",".vcxproj") or p==".catalyst/experiment.json" else 1,p)
+        return (0 if x.name in descriptors or x.suffix in (".sln",".csproj",".vcxproj") or p in (".catalyst/experiment.json",".catalyst/mutations.json") else 1,p)
     selected=sorted((p for p in paths if PurePosixPath(p).name in descriptors or PurePosixPath(p).suffix.lower() in LANGUAGES or
-                     PurePosixPath(p).suffix in (".sln",".csproj",".vcxproj") or p==".catalyst/experiment.json"),key=priority)
+                     PurePosixPath(p).suffix in (".sln",".csproj",".vcxproj") or p in (".catalyst/experiment.json",".catalyst/mutations.json")),key=priority)
     scanned={}
     nbytes=0
     truncated=False
@@ -188,7 +188,7 @@ def discover(repo,baseline="HEAD",benchmark=None,build_system=None,compiler_cach
     marked=[]
     potential=[]
     for path,source in scanned.items():
-        if PurePosixPath(path).suffix.lower() not in LANGUAGES:
+        if PurePosixPath(path).suffix.lower() not in LANGUAGES and PurePosixPath(path).name!="CMakeLists.txt":
             continue
         for edit in generate_edits(path,source,[r for r in RULES if r!="glsl_lds_padding" and not r.startswith("python_auto_")]):
             if len(marked)>=1024:
@@ -205,14 +205,7 @@ def discover(repo,baseline="HEAD",benchmark=None,build_system=None,compiler_cach
     blockers=[]
     config=None
     automatic=[]
-    adapter=None
-    if experiment_config is None and benchmark is None and build_system in (None,"cmake") and not compiler_cache:
-        from .biocompute_plan import propose
-        adapter=propose(scanned,gpu_device or "AMD Radeon RX 5700 XT",gpu_index)
-    if adapter:
-        config,automatic=adapter
-        chosen="cmake"
-    elif experiment_config is not None:
+    if experiment_config is not None:
         if benchmark is not None or build_system is not None or compiler_cache:
             raise ValueError("Explicit experiment configuration excludes generated build/benchmark options")
         if not experiment_config.get("test"):
@@ -253,19 +246,17 @@ def discover(repo,baseline="HEAD",benchmark=None,build_system=None,compiler_cach
     if compiler_cache and chosen=="cmake" and not (shutil.which("ccache") or shutil.which("sccache")):
         blockers.append("Requested compiler cache not installed; no launcher added")
     gpu=bool(config and config.get("profiling",{}).get("gpu",{}).get("objective"))
-    if not adapter:
-        for path,source in scanned.items():
+    for path,source in scanned.items():
+        if len(automatic)+len(marked)>=1024:
+            break
+        if PurePosixPath(path).suffix.lower()!=".py":
+            continue
+        for edit in generate_edits(path,source,[r for r in RULES if r.startswith("python_auto_")]):
             if len(automatic)+len(marked)>=1024:
+                truncated=True
                 break
-            if PurePosixPath(path).suffix.lower()!=".py":
-                continue
-            for edit in generate_edits(path,source,[r for r in RULES if r.startswith("python_auto_")]):
-                if len(automatic)+len(marked)>=1024:
-                    truncated=True
-                    break
-                automatic.append({"path":path,"line":edit.line,"rule":edit.rule})
+            automatic.append({"path":path,"line":edit.line,"rule":edit.rule})
     approved=[m for m in marked if gpu or not m["rule"].startswith(("glsl_define_","hlsl_define_"))]+automatic
-    if adapter: approved=automatic  # Only the fixed-variant sites exercised by this native benchmark.
     # Never let a file-level rule allowlist implicitly enable unrelated markers.
     files=sorted({m["path"] for m in approved})[:100]
     rules=[r for r in RULES if any(m["rule"].startswith(r+"_") for m in approved)]
@@ -283,21 +274,40 @@ def discover(repo,baseline="HEAD",benchmark=None,build_system=None,compiler_cach
             from profiling.cpu_cache import cache_inventory,suggested_target
             target=suggested_target(cache_inventory())
             if target is not None: manifest["cache_target_bytes"]=target
-        if len(domains)>1 and not adapter:
+        if len(domains)>1:
             manifest["iterative_refinement"]=True
             manifest["parent_confirmation"]=True
-        if adapter:
-            manifest.update(max_changes=1,max_candidates=len(automatic),strategy="exhaustive",progressive_depth=False)
         if profile:
             from .hotspots import map_hotspots
             manifest["site_priorities"]=map_hotspots(profile,sha,[m for m in approved if m["path"] in files],scanned)
-    if not approved:
+    if ".catalyst/mutations.json" in scanned and config:
+        try:
+            from mutation.search import load_manifest
+            from mutation.space import ParameterSpace
+            with tempfile.TemporaryDirectory(prefix="catalyst-sdk-") as td:
+                descriptor=Path(td)/"mutations.json"
+                descriptor.write_bytes(scanned[".catalyst/mutations.json"])
+                candidate=load_manifest(descriptor)
+            if candidate.get("expected_baseline") not in (None,sha): raise ValueError("Descriptor is pinned to another revision")
+            if candidate.get("history"): raise ValueError("Set local history path in Studio, not repository descriptors")
+            source_map={p:scanned[p] for p in candidate["files"] if p in scanned}
+            if set(source_map)!=set(candidate["files"]): raise ValueError("Descriptor files must be scanned regular source files")
+            candidate["expected_baseline"]=sha
+            if not ParameterSpace(source_map,candidate).groups: raise ValueError("No eligible declared sites")
+            manifest=candidate
+        except (ValueError,TypeError,KeyError) as exc:
+            manifest=None
+            blockers.append("Invalid mutation descriptor: "+str(exc))
+    if not manifest and not approved:
         blockers.append("No eligible reviewed mutation rule for this source; static hints alone cannot generate safe candidates")
+    required={"cmake":["cmake","ctest"],"python":["python"],"make":["make"],"cargo":["cargo","rustc"],"msbuild":["msbuild"]}.get(chosen,[])
+    readiness=[{"tool":tool,"status":"found" if shutil.which(tool) else "not found on PATH","path":shutil.which(tool) or ""} for tool in required]
     return {"schema_version":1,"baseline":sha,"source":"committed_git_tree","review_required":True,
             "tracked_files":len(entries),"ignored_files":ignored,"scanned_files":len(scanned),"scanned_bytes":nbytes,
             "scan_truncated":truncated,"languages":dict(languages),"build_systems":systems,"selected_build_system":chosen,
             "test_candidates":tests,"benchmark_candidates":benchmarks[:100],"dependencies":dependencies[:300],
-            "marked_sites":marked,"automatic_sites":automatic,"adapter":"biocompute_tune" if adapter else None,"static_suggestions":potential,"blockers":blockers,
+            "marked_sites":marked,"automatic_sites":automatic,"adapter":None,"static_suggestions":potential,"blockers":blockers,
+            "toolchain_readiness":readiness,
             "proposed_config":config,"proposed_manifest":manifest,
             "limitations":["Discovery does not execute project code, install dependencies, or establish benchmark correctness.",
                            "Review tests, actual build output paths, dependencies, workload arguments and GPU identity before running.",

@@ -39,7 +39,7 @@ from profiling.gpu.config import configure_gpu
 from profiling.gpu.runner import collect_gpu
 from profiling.gpu.objective import collect_objective, apply_wall_guard, objective_metric
 
-VERSION = "0.9.8-dev"
+VERSION = "0.9.9-dev"
 
 def command(value):
     if not isinstance(value, list) or not value or any(
@@ -331,7 +331,6 @@ def experiment(repo, cfg, baseline, candidate, trace_dir=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--runtime-pinyon", help="Native Pinyon 0.9.5 benchmark / compiler profile plan JSON")
     parser.add_argument("--runtime-record", help="Record a foreground Windows game to a new replay JSON")
     parser.add_argument("--runtime-replay", help="Replay a reviewed foreground game plan")
     parser.add_argument("--runtime-compare", help="Run paired replay benchmarks from a reviewed JSON configuration")
@@ -347,6 +346,8 @@ def main():
     parser.add_argument("--version", action="version", version=VERSION)
     parser.add_argument("--import-source", help="Trusted local folder, ZIP, file or GitHub root URL")
     parser.add_argument("--import-dir", help="New directory for import receipt and optional Git snapshot")
+    parser.add_argument("--import-branch", help="Optional GitHub branch")
+    parser.add_argument("--import-github-auth", action="store_true", help="Use existing GitHub CLI credentials for the selected GitHub clone")
     parser.add_argument("--repo", help="Trusted local Git repo or clone URL")
     parser.add_argument("--config", help="Trusted JSON experiment configuration")
     parser.add_argument("--baseline", default="HEAD")
@@ -378,7 +379,7 @@ def main():
         os.environ["CATALYST_CMAKE"] = args.cmake
     if args.python:
         os.environ["CATALYST_PYTHON"] = args.python
-    runtime_modes=[args.runtime_record,args.runtime_replay,args.runtime_compare,args.runtime_pinyon]
+    runtime_modes=[args.runtime_record,args.runtime_replay,args.runtime_compare]
     if any(runtime_modes):
         if sum(x is not None for x in runtime_modes)!=1 or any((args.repo,args.config,args.mutations,args.discover,args.import_source,args.doctor,args.app_benchmark)):
             parser.error("Choose one CAR mode without other experiment modes")
@@ -386,14 +387,6 @@ def main():
             from runtime.plan import load
             from runtime.session import record,replay
             from runtime.compare import comparison
-            if args.runtime_pinyon:
-                if not args.report or Path(args.report).exists(): raise ValueError("Native Pinyon requires a new report path")
-                from runtime.pinyon import run as run_pinyon
-                path=Path(args.report)
-                result=run_pinyon(json.loads(Path(args.runtime_pinyon).read_text(encoding="utf-8")),path.parent/(path.stem+"-native"))
-                with path.open("x",encoding="utf-8") as f: json.dump(result,f,indent=2,allow_nan=False)
-                print(json.dumps(result,indent=2,allow_nan=False))
-                return 0 if result["status"] in ("baseline_only","reviewable_compiler_profile") else 1
             if args.runtime_compare:
                 if not args.report or Path(args.report).exists(): raise ValueError("CAR compare requires a new --report path")
                 path=Path(args.report)
@@ -434,13 +427,13 @@ def main():
         try:
             from integration.project_import import import_project
             import zipfile
-            print(json.dumps(import_project(args.import_source,args.import_dir),indent=2))
+            print(json.dumps(import_project(args.import_source,args.import_dir,args.import_branch,args.import_github_auth),indent=2))
             return 0
         except (OSError,ValueError,RuntimeError,subprocess.SubprocessError,zipfile.BadZipFile) as exc:
             print("Import failed: "+str(exc),file=sys.stderr)
             return 1
-    if args.import_dir:
-        parser.error("--import-dir requires --import-source")
+    if args.import_dir or args.import_branch or args.import_github_auth:
+        parser.error("Import options require --import-source")
     if args.doctor:
         result = doctor()
         result["python"] = python_doctor()

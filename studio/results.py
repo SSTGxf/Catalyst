@@ -6,7 +6,7 @@ from pathlib import Path
 from .model import read_json, load_run, number, visual_parity
 from .native_results import summarize
 
-MODES = ("Optimization", "Benchmark", "Runtime", "Pinyon", "Discovery", "Import")
+MODES = ("Optimization", "Benchmark", "Runtime", "Discovery", "Import", "Legacy native")
 
 def save(store, entry):
     root = Path(store)/"dashboard-runs"
@@ -43,6 +43,7 @@ def history(store, projects=(), active=None):
     entries=[]
     for p in (store/"dashboard-runs").glob("*.json"):
         r=read_json(p)
+        if isinstance(r,dict) and r.get("mode")=="Pinyon": r["mode"]="Legacy native"
         if not isinstance(r,dict) or r.get("mode") not in MODES or not r.get("id"): continue
         if r.get("state")=="Running" and r["id"]!=active: r["state"]="Interrupted / outcome unknown"
         entries.append(r)
@@ -62,10 +63,10 @@ def history(store, projects=(), active=None):
     for p in (store/"benchmarks").glob("*/report.json"): add(p,"Benchmark")
     for p in (store/"runtime").glob("*/report.json"):
         r=read_json(p,{}) or {}
-        if isinstance(r,dict): add(p,"Pinyon" if r.get("mode")=="pinyon_native" else "Runtime")
-    for p in store.glob("Catalyst-Pinyon-*/report.json"): add(p,"Pinyon")
+        if isinstance(r,dict): add(p,"Legacy native" if r.get("mode")=="pinyon_native" else "Runtime")
+    for p in store.glob("Catalyst-Pinyon-*/report.json"): add(p,"Legacy native")
     for p in read_json(store/"native-reports.json",[]) or []:
-        if isinstance(p,str): add(Path(p),"Pinyon")
+        if isinstance(p,str): add(Path(p),"Legacy native")
     for p in (store/"discovery").glob("*/*/discovery.json"): add(p,"Discovery",names.get(p.parent.parent.name,""))
     for p in (store/"imports").glob("*/import.json"): add(p,"Import")
     return sorted(entries,key=lambda r:r.get("timestamp",0),reverse=True)
@@ -98,7 +99,7 @@ def details(entry):
         if report is None:
             report={"baseline":data.get("baseline"),"candidates":[x["raw"] for x in data.get("rows",[])],
                     "baseline_failure":read_json(path.parent/"patches"/"baseline-failure.json")}
-    elif mode=="Pinyon" and r:
+    elif mode=="Legacy native" and r:
         m=summarize(r)
         status=m["status"]
         for x in m["rows"]:

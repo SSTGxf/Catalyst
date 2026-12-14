@@ -85,15 +85,9 @@ class AutomaticTests(unittest.TestCase):
                 p.write_bytes(data)
             receipt=import_project(str(source),root/"import")
             result=discover(receipt["repo"])
-            self.assertEqual(result["adapter"],"biocompute_tune")
+            self.assertIsNone(result["adapter"])
+            self.assertIsNone(result["proposed_config"])
             self.assertEqual(result["baseline"],receipt["baseline"])
-            self.assertEqual(len(result["automatic_sites"]),6)
-            self.assertEqual(result["blockers"],[])
-            manifest=result["proposed_manifest"]
-            self.assertEqual(manifest["max_relative_mad"],.05)
-            self.assertEqual(manifest["measurement_retries"],1)
-            self.assertEqual(manifest["rules"],["glsl_lds_padding"])
-            self.assertEqual(ParameterSpace({"shaders/gemm_tuned.comp":SHADER},manifest).upper_bound,6)
             self.assertEqual((source/"shaders/gemm_tuned.comp").read_bytes(),SHADER)
 
     def test_native_capture_gates(self):

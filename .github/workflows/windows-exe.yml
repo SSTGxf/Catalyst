@@ -20,7 +20,7 @@ jobs:
       - name: Build bundled engine
         shell: pwsh
         run: |
-          python -m PyInstaller --noconfirm --clean --onefile --console --name CatalystEngine --paths . --add-data "validation/memory/alloc_worker.py;validation/memory" --add-data "third_party/pinyon-v0.9.5;third_party/pinyon-v0.9.5" packaging/engine_entry.py
+          python -m PyInstaller --noconfirm --clean --onefile --console --name CatalystEngine --paths . --add-data "validation/memory/alloc_worker.py;validation/memory" packaging/engine_entry.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Exercise frozen engine
         shell: pwsh

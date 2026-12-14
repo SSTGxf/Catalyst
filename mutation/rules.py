@@ -22,7 +22,7 @@ class Edit:
     stop: int
     replacement_lines: tuple
 
-RULES = ("cpp_unroll", "python_range_sum", "glsl_define", "cpp_define", "hlsl_define", "cpp_constexpr", "python_int", "glsl_lds_padding", "python_auto_range_sum", "python_auto_copy_len", "python_auto_invariant", "cpp_simd_hint", "cpp_cache_block")
+RULES = ("cpp_unroll", "python_range_sum", "glsl_define", "cpp_define", "hlsl_define", "cpp_constexpr", "python_int", "glsl_lds_padding", "python_auto_range_sum", "python_auto_copy_len", "python_auto_invariant", "cpp_simd_hint", "cpp_cache_block", "cmake_compiler_option")
 CPP = {".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".hh"}
 
 def _python_comments(text):
@@ -72,6 +72,19 @@ def generate_edits(path, original, rules):
                 for value in (current-1,current+1,current+3):
                     yield Edit(path,f"glsl_lds_padding_{match[2]}_{value}",i+1,i,i+1,
                                (match[1]+str(value)+match[4],))
+    # Explicitly marked single compiler option, no arbitrary CMake command changes.
+    if "cmake_compiler_option" in rules and PurePosixPath(path).name=="CMakeLists.txt":
+        gcc={"-O2","-O3","-Os","-Og"}
+        msvc={"/O1","/O2","/Ox"}
+        for i,line in enumerate(lines[:-1]):
+            marker=re.fullmatch(r"[ \t]*# catalyst:compiler ([^\r\n]+)",line.rstrip("\r\n"))
+            target=re.fullmatch(r"([ \t]*target_compile_options\([A-Za-z0-9_.+-]+[ \t]+PRIVATE[ \t]+)([^ \t)]+)(\)[ \t]*(?:\r?\n)?)",lines[i+1])
+            if marker and target:
+                choices=marker[1].split()
+                current=target[2]
+                if len(set(choices))>=2 and current in choices and (set(choices)<=gcc or set(choices)<=msvc):
+                    for option in sorted(set(choices)-{current}):
+                        yield Edit(path,"cmake_compiler_option_"+option[1:],i+1,i+1,i+2,(target[1]+option+target[3],))
     python_comments = _python_comments(text) if suffix == ".py" else set()
     for i, line in enumerate(lines[:-1]):
         ending = "\r\n" if line.endswith("\r\n") else "\n"

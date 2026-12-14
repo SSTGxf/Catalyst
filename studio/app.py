@@ -18,7 +18,8 @@ from PySide6.QtWidgets import (
     QLineEdit, QMessageBox, QScrollArea, QSizePolicy, QMenu, QStackedWidget, QSpinBox, QCheckBox
 )
 from .model import read_json, load_run, patch_text, visual_parity
-from .native_results import history as native_history, remember as remember_native, load_summary as native_summary
+from .github_browser import GitHubDialog
+from .autopilot import PRESETS, apply_preset
 from . import results as dashboard_results
 
 ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
@@ -83,12 +84,12 @@ QScrollBar:vertical { background:#111215; width:10px; margin:0; }
 QScrollBar::handle:vertical { background:#45464c; min-height:24px; border-radius:4px; }
 QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical { height:0; }
 """
-NAV_ITEMS = ("Dashboard","Projects","Benchmarks","Runtime","Pinyon","Discovery","Optimizer","Live Monitor","Validation","Patch Review","Experiment Log","Hardware","Settings")
-NAV_ICONS = ("⌂","▱","◷","▶","P","⌕","⚒","⌁","✓","〈/〉","▤","▣","⚙")
+NAV_ITEMS = ("Dashboard","Projects","Benchmarks","Runtime","Discovery","Optimizer","Live Monitor","Validation","Patch Review","Experiment Log","Hardware","Settings")
+NAV_ICONS = ("⌂","▱","◷","▶","⌕","⚒","⌁","✓","〈/〉","▤","▣","⚙")
 NAV_GROUPS = (
     ("WORKSPACE", ("Dashboard", "Projects")),
     ("OPTIMIZE", ("Discovery", "Optimizer")),
-    ("BENCHMARK", ("Benchmarks", "Runtime", "Pinyon")),
+    ("BENCHMARK", ("Benchmarks", "Runtime")),
     ("RESULTS", ("Live Monitor", "Validation", "Patch Review", "Experiment Log")),
     ("SYSTEM", ("Hardware", "Settings")),
 )
@@ -99,7 +100,6 @@ NAV_HINTS = {
     "Optimizer": "Configure and run a project optimization",
     "Benchmarks": "Compare finite executable workloads",
     "Runtime": "Record and compare game replays",
-    "Pinyon": "Run native Pinyon benchmarks and compiler tuning",
     "Live Monitor": "Engine output and active experiment progress",
     "Validation": "Inspect correctness and visual parity",
     "Patch Review": "Review and export verified patches",
@@ -294,13 +294,12 @@ class Studio(QMainWindow):
         self.folder = None
         self.discovery = {}
         self.run_data = {}
-        self.native_rows=[]
         self.result_entries=[]
         self.active_result=None
         self.result_warning=""
-        self.pinyon_report=None
-        self.pinyon_stage=""
-        self.pinyon_log_tail=""
+        self.queue=[]
+        self.queue_running=False
+        self.auto_scan_after_import=False
         self.selected_id = None
         self.proc = QProcess(self)
         self.proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
@@ -333,7 +332,7 @@ class Studio(QMainWindow):
         brandbox.addWidget(label("Optimization Engine for High-Performance Computing","muted"))
         top.addLayout(brandbox)
         top.addStretch()
-        top.addWidget(label("v0.9.8  •  Studio","muted"))
+        top.addWidget(label("v0.9.9-dev  •  Studio","muted"))
         top.setContentsMargins(12,4,12,4)
         outer.addLayout(top)
         body = QHBoxLayout()
@@ -410,7 +409,7 @@ class Studio(QMainWindow):
         self.dashboard_actions = {}
         for i,(caption,name) in enumerate((
                 ("Import / manage projects","Projects"),("Configure optimization","Optimizer"),
-                ("Application benchmarks","Benchmarks"),("Native Pinyon benchmark","Pinyon"),
+                ("Application benchmarks","Benchmarks"),("Runtime comparison","Runtime"),
                 ("Live progress","Live Monitor"),("Previous project runs","Experiment Log"))):
             button = QPushButton(caption)
             button.setToolTip(NAV_HINTS[name])
@@ -427,6 +426,9 @@ class Studio(QMainWindow):
         self.results_filter.addItems(["All tests",*dashboard_results.MODES])
         self.results_filter.currentIndexChanged.connect(self.filter_results)
         controls.addWidget(self.results_filter,1)
+        self.results_search=QLineEdit(); self.results_search.setPlaceholderText("Search tests or projects")
+        self.results_search.textChanged.connect(self.filter_results)
+        controls.addWidget(self.results_search,2)
         reload_results=QPushButton("Refresh results")
         reload_results.clicked.connect(lambda:self.reload_results())
         controls.addWidget(reload_results)
@@ -451,33 +453,6 @@ class Studio(QMainWindow):
         actions.addWidget(self.result_log_button)
         rl.addLayout(actions)
         main.addWidget(results_panel)
-        self.native_panel, nl=panel("P  Native experiments · Pinyon")
-        native_controls=QHBoxLayout()
-        self.native_picker=QComboBox()
-        self.native_picker.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.native_picker.setMinimumContentsLength(12)
-        self.native_picker.currentIndexChanged.connect(self.render_native)
-        native_controls.addWidget(self.native_picker,1)
-        native_import=QPushButton("Import report")
-        native_import.clicked.connect(self.import_native)
-        native_controls.addWidget(native_import)
-        self.native_open=QPushButton("View report")
-        self.native_open.clicked.connect(self.view_native)
-        native_controls.addWidget(self.native_open)
-        nl.addLayout(native_controls)
-        self.native_status=label("No native experiments yet.","metric")
-        self.native_status.setWordWrap(True)
-        nl.addWidget(self.native_status)
-        self.native_progress=label("","muted"); self.native_progress.setWordWrap(True)
-        nl.addWidget(self.native_progress)
-        self.native_metrics=table(["Metric","Original","Candidate","Change"])
-        self.native_metrics.setMinimumHeight(145)
-        self.native_metrics.setMaximumHeight(165)
-        nl.addWidget(self.native_metrics)
-        self.native_detail=label("Run Pinyon or import a previous report. Native results are separate from project patch searches.","muted")
-        self.native_detail.setWordWrap(True)
-        nl.addWidget(self.native_detail)
-        main.addWidget(self.native_panel)
         grid = QGridLayout()
         grid.setColumnStretch(0, 3)
         grid.setColumnStretch(1, 2)
@@ -573,7 +548,6 @@ class Studio(QMainWindow):
         self.log.setReadOnly(True)
         self.log.setMaximumBlockCount(3000)
         self.build_pages()
-        self.reload_native()
         self.refresh_projects()
         self.reload_results()
         self.timer = QTimer(self)
@@ -679,12 +653,35 @@ class Studio(QMainWindow):
             return
         self.begin_project_import(p,previous)
 
+    def browse_github(self):
+        if self.mode or self.queue_running: return
+        dialog=GitHubDialog(self)
+        if dialog.exec()!=QDialog.DialogCode.Accepted: return
+        repo,branch=dialog.selection()
+        if not repo: return
+        self.auto_scan_after_import=True
+        self.begin_project_import({"name":repo,"source":"https://github.com/"+repo,
+            "github_auth":True,"github_branch":branch,"config":"","mutations":""})
+
+    def sync_github(self):
+        if self.mode or self.queue_running or not self.project: return
+        p=self.project
+        if p.get("source_kind")!="github": return
+        if QMessageBox.question(self,"Refresh repository",
+            "Create a fresh clone of the selected remote branch? Existing results remain. Review a new plan for the new commit.")!=QMessageBox.StandardButton.Yes: return
+        fresh=dict(p,config="",mutations="")
+        self.auto_scan_after_import=True
+        self.begin_project_import(fresh,p)
+
     def begin_project_import(self,p,previous=None):
         if self.mode or self.proc.state()!=QProcess.ProcessState.NotRunning: return
         destination=self.store/"imports"/uuid.uuid4().hex
         self.pending_import=(dict(p),previous,destination)
         self.navigate("Live Monitor")
-        self.launch("Import",["--import-source",p["source"],"--import-dir",str(destination)])
+        args=["--import-source",p["source"],"--import-dir",str(destination)]
+        if p.get("github_auth"): args+=["--import-github-auth"]
+        if p.get("github_branch"): args+=["--import-branch",p["github_branch"]]
+        self.launch("Import",args)
 
     def complete_project_import(self,code):
         pending=self.pending_import
@@ -751,6 +748,10 @@ class Studio(QMainWindow):
         self.edit_button=action(actions,"Edit selected project",lambda:self.add_project(True))
         self.open_button=action(actions,"Open previous run",self.open_run)
         projects.addLayout(actions)
+        github_row=QHBoxLayout()
+        self.github_button=action(github_row,"Connect / browse GitHub",self.browse_github)
+        self.github_sync=action(github_row,"Refresh selected GitHub snapshot",self.sync_github)
+        projects.addLayout(github_row)
         benches=page("Benchmarks","Benchmark trusted finite application workloads without source code.")
         self.app_baseline=QLineEdit(); self.app_candidate=QLineEdit()
         self.app_baseline.setPlaceholderText("Absolute executable path")
@@ -816,40 +817,6 @@ class Studio(QMainWindow):
         self.car_compare=action(row,"Run baseline / comparison",self.compare_runtime)
         runtime.addLayout(row)
         self.car_result=QPlainTextEdit(); self.car_result.setReadOnly(True); runtime.addWidget(self.car_result,1)
-        pinyon=page("Pinyon","Native Pinyon Shift 0.9.5 route, baseline repeatability and isolated compiler tuning. No desktop recording required.")
-        self.pinyon_launcher=QLineEdit(); self.pinyon_source=QLineEdit(); self.pinyon_root=QLineEdit()
-        row=QHBoxLayout(); row.addWidget(self.pinyon_launcher,1)
-        action(row,"Browse EXE",self.pick_pinyon_launcher)
-        pinyon.addWidget(label("Pinyon launcher or built game EXE")); pinyon.addLayout(row)
-        row=QHBoxLayout(); row.addWidget(self.pinyon_source,1)
-        action(row,"Source folder",self.pick_pinyon_source)
-        action(row,"Source ZIP",self.pick_pinyon_zip)
-        pinyon.addWidget(label("Source folder or ZIP (optimization only)")); pinyon.addLayout(row)
-        row=QHBoxLayout(); row.addWidget(self.pinyon_root,1)
-        action(row,"Browse",self.pick_pinyon)
-        action(row,"Detect",self.detect_pinyon)
-        pinyon.addWidget(label("Detected built installation (advanced)")); pinyon.addLayout(row)
-        self.pinyon_backend=QComboBox(); self.pinyon_backend.addItems(["vulkan","d3d11"])
-        self.pinyon_captures=QSpinBox(); self.pinyon_captures.setRange(3,9); self.pinyon_captures.setValue(3)
-        self.pinyon_visual=QComboBox(); self.pinyon_visual.addItems(["Adaptive (calibrated)","Pixel tolerance (manual)"])
-        self.pinyon_pixel=QSpinBox(); self.pinyon_pixel.setRange(0,255); self.pinyon_pixel.setValue(0)
-        self.pinyon_changed=QSpinBox(); self.pinyon_changed.setRange(0,10000); self.pinyon_changed.setValue(0)
-        form=QFormLayout()
-        for title,field in (("Backend",self.pinyon_backend),("Captures per phase",self.pinyon_captures),("Visual validation",self.pinyon_visual),("Manual pixel tolerance",self.pinyon_pixel),("Manual changed pixels (100 = 1%)",self.pinyon_changed)):
-            form.addRow(title,field)
-        pinyon.addLayout(form)
-        self.pinyon_visual.currentIndexChanged.connect(lambda i: (self.pinyon_pixel.setEnabled(i==1),self.pinyon_changed.setEnabled(i==1)))
-        self.pinyon_pixel.setEnabled(False); self.pinyon_changed.setEnabled(False)
-        pinyon_hint=label("First drive into free roam, save and close Pinyon. Baseline uses native captures; optimize makes a private compiler-profile build. Large disk space and existing Pinyon build tools required.","muted")
-        pinyon_hint.setWordWrap(True)
-        pinyon.addWidget(pinyon_hint)
-        row=QHBoxLayout()
-        self.pinyon_baseline=action(row,"Run native baseline",lambda:self.run_pinyon(False))
-        self.pinyon_optimize=action(row,"Optimize compiler profile",lambda:self.run_pinyon(True))
-        self.pinyon_baseline.setObjectName("primary")
-        pinyon.addLayout(row)
-        self.pinyon_result=QPlainTextEdit(); self.pinyon_result.setReadOnly(True); pinyon.addWidget(self.pinyon_result,1)
-        if os.name=="nt": self.detect_pinyon()
         discovery=page("Discovery","Inspect committed source and review proposed optimization opportunities.")
         self.discovery_detail=table(["Rule / type","Source / blocker","Evidence"])
         discovery.addWidget(self.discovery_detail,1)
@@ -859,11 +826,12 @@ class Studio(QMainWindow):
         self.benchmark_input=QLineEdit()
         self.benchmark_input.setPlaceholderText('Optional benchmark argument array: ["./benchmark","--iterations","100"]')
         discovery.addWidget(self.benchmark_input)
-        self.gpu_device_input=QLineEdit("AMD Radeon RX 5700 XT")
-        self.gpu_device_input.setPlaceholderText("Exact Vulkan GPU name for native benchmark")
-        discovery.addWidget(self.gpu_device_input)
-        self.gpu_index_input=QSpinBox(); self.gpu_index_input.setRange(0,1024); self.gpu_index_input.setPrefix("Vulkan device index: ")
-        discovery.addWidget(self.gpu_index_input)
+        self.compiler_cache=QCheckBox("Use installed ccache / sccache with CMake (review generated plan)")
+        discovery.addWidget(self.compiler_cache)
+        self.dependencies_view=QPlainTextEdit(); self.dependencies_view.setReadOnly(True)
+        self.dependencies_view.setPlaceholderText("Dependency and toolchain readiness appears after discovery.")
+        self.dependencies_view.setMaximumHeight(145)
+        discovery.addWidget(self.dependencies_view)
         self.use_saved_config=QCheckBox("Use existing reviewed experiment instead of automatic plan")
         discovery.addWidget(self.use_saved_config)
         self.discovery_button=action(discovery,"Scan committed project",self.discover)
@@ -876,6 +844,10 @@ class Studio(QMainWindow):
         self.optimizer_info.setWordWrap(True)
         optimizer.addWidget(self.optimizer_info)
         opts=QFormLayout()
+        self.autopilot_mode=QComboBox(); self.autopilot_mode.addItems(list(PRESETS))
+        opts.addRow("AutoPilot profile",self.autopilot_mode)
+        self.memory_key=QLineEdit(); self.memory_key.setPlaceholderText("Optional toolchain / driver / workload identity")
+        opts.addRow("Optimization memory key",self.memory_key)
         self.strategy=QComboBox(); self.strategy.addItems(["Manifest default","adaptive","random","exhaustive"])
         opts.addRow("Search strategy",self.strategy)
         self.candidate_limit=QSpinBox(); self.candidate_limit.setRange(0,100); self.candidate_limit.setSpecialValueText("Manifest default")
@@ -888,6 +860,13 @@ class Studio(QMainWindow):
         self.resume_button=action(optimizer,"Resume selected run",lambda:self.optimize(resume=True))
         self.optimizer_button=action(optimizer,"Start Optimization",lambda:self.optimize())
         self.optimizer_button.setObjectName("primary")
+        queue_row=QHBoxLayout()
+        self.enqueue_button=action(queue_row,"Queue reviewed project",self.enqueue_project)
+        self.queue_start=action(queue_row,"Run queue",self.run_queue)
+        self.queue_clear=action(queue_row,"Clear queue",self.clear_queue)
+        optimizer.addLayout(queue_row)
+        self.queue_info=label("Queue empty","muted"); self.queue_info.setWordWrap(True)
+        optimizer.addWidget(self.queue_info)
         self.optimizer_plot=Plot()
         optimizer.addWidget(self.optimizer_plot,1)
         live=page("Live Monitor","Engine output and completed candidate progress.")
@@ -965,30 +944,34 @@ class Studio(QMainWindow):
         if self.project: self.project_table.selectRow(self.projects.index(self.project))
         self.optimizer_info.setText("Source: "+p.get("source",p.get("repo","Import a project first"))+"\nRepository: "+p.get("repo","Import a project first")+"\nExperiment: "+p.get("config","Not configured")+"\nMutations: "+p.get("mutations","Not configured"))
         self.discovery_path.setText("Discovery plan: "+str(self.active_plan) if self.active_plan else "Scan the selected project to generate a plan.")
+        deps=self.discovery.get("dependencies",[])
+        tools=self.discovery.get("toolchain_readiness",[])
+        self.dependencies_view.setPlainText("\n".join([f"{t['tool']}: {t['status']} {t.get('path','')}" for t in tools]+[f"{d['name']} ({d['kind']}) · {d['evidence']} · review/install if required" for d in deps]))
         self.refresh_page_state()
 
     def refresh_page_state(self):
         busy=bool(self.mode) or self.proc.state()!=QProcess.ProcessState.NotRunning
-        self.start.setEnabled(bool(self.project) and not busy)
+        self.start.setEnabled(bool(self.project) and not busy and not self.queue_running)
+        self.github_button.setEnabled(not busy and not self.queue_running)
+        self.github_sync.setEnabled(not busy and not self.queue_running and bool(self.project and self.project.get("source_kind")=="github"))
+        self.enqueue_button.setEnabled(not busy and not self.queue_running and bool(self.project))
+        self.queue_start.setEnabled(not busy and not self.queue_running and bool(self.queue))
+        self.queue_clear.setEnabled(not self.queue_running and bool(self.queue))
+        self.queue_info.setText(("Queue running · " if self.queue_running else "Queue · ")+str(len(self.queue))+" waiting: "+", ".join(j["name"] for j in self.queue) if self.queue or self.queue_running else "Queue empty")
         self.app_start.setEnabled(not busy)
         self.car_record.setEnabled(not busy and os.name=="nt")
         self.car_compare.setEnabled(not busy and os.name=="nt")
-        self.pinyon_baseline.setEnabled(not busy and os.name=="nt")
-        self.pinyon_optimize.setEnabled(not busy and os.name=="nt")
         self.edit_button.setEnabled(bool(self.project) and not busy)
         self.open_button.setEnabled(bool(self.project) and not busy)
         self.discovery_button.setEnabled(bool(self.project) and not busy)
-        self.optimizer_button.setEnabled(bool(self.project) and not busy)
+        self.optimizer_button.setEnabled(bool(self.project) and not busy and not self.queue_running)
         self.review_button.setEnabled(bool(self.project) and not busy)
         self.resume_button.setEnabled(bool(self.folder and (self.folder/"patches"/"recovery-state.json").is_file() and (self.folder/"run.json").is_file()) and not busy)
         self.stop_button.setEnabled(busy and not self.pending_launch and self.mode=="Optimization" and self.folder is not None and not (self.folder/"stop.request").exists())
         self.export_patch_button.setEnabled(bool(self.run_data.get("completed")) and not busy)
         budget=self.run_data.get("report",{}).get("budget",{})
         elapsed=int(time.monotonic()-self.started_at) if self.started_at and busy else int(budget.get("elapsed_seconds",0))
-        if self.mode=="Pinyon":
-            self.progress_info.setText(f"{self.pinyon_stage} · Elapsed: {elapsed}s")
-        else:
-            self.progress_info.setText(f"Completed candidates: {len(self.run_data.get('rows',[]))} · Elapsed: {elapsed}s · {budget.get('stop_reason','Running' if busy else 'Idle')}")
+        self.progress_info.setText(f"Completed candidates: {len(self.run_data.get('rows',[])) if self.mode=='Optimization' else 0} · Elapsed: {elapsed}s · {budget.get('stop_reason','Running' if busy else 'Idle') if self.mode=='Optimization' else self.mode or 'Idle'}")
         self.live_status.setText(self.status.text())
         if self.mode:
             self.results_status.setText(self.status.text()+" · "+str(elapsed)+"s · "+self.result_warning)
@@ -1049,6 +1032,8 @@ class Studio(QMainWindow):
             if time.monotonic()>=self.launch_deadline:
                 self.pending_launch=False
                 self.pending_import=None
+                self.auto_scan_after_import=False
+                self.queue_running=False
                 message="Hardware probe did not finish within 35 seconds. Experiment was not started; retry after the probe exits."
                 self.log.appendPlainText(message)
                 if self.folder and self.mode=="Optimization":
@@ -1082,7 +1067,9 @@ class Studio(QMainWindow):
         old=self.selected_result()
         selected=selected or (old["id"] if old else None)
         kind=self.results_filter.currentText()
-        self.visible_results=[r for r in self.result_entries if kind=="All tests" or r["mode"]==kind]
+        term=self.results_search.text().strip().casefold()
+        self.visible_results=[r for r in self.result_entries if (kind=="All tests" or r["mode"]==kind) and
+            (not term or term in " ".join(str(r.get(k,"")) for k in ("mode","target","path","state")).casefold())]
         self.results_table.blockSignals(True)
         fill(self.results_table,[(datetime.fromtimestamp(r["timestamp"]).strftime("%Y-%m-%d %H:%M"),
              r["mode"],r.get("target") or Path(r.get("path","")).parent.name,r["state"]) for r in self.visible_results])
@@ -1198,145 +1185,6 @@ class Studio(QMainWindow):
             self.launch("Runtime",["--runtime-record",path,"--runtime-exe",str(exe),"--runtime-args",json.dumps(argv),"--runtime-seconds",str(self.car_seconds.value()),"--runtime-warmup",str(self.car_warmup.value()),"--runtime-startup",str(self.car_startup.value())])
         except (OSError,ValueError) as exc: self.car_result.setPlainText(str(exc))
 
-    def detect_pinyon(self):
-        from runtime.pinyon import discover, detection_details
-        selected=self.pinyon_launcher.text().strip() or self.pinyon_root.text().strip() or None
-        roots=discover(selected)
-        if len(roots)==1:
-            self.pinyon_root.setText(roots[0]); self.pinyon_result.setPlainText("Detected prepared Pinyon Shift 0.9.5.")
-        elif roots:
-            self.pinyon_result.setPlainText("Multiple installations detected; Browse to choose:\n"+"\n".join(roots))
-        else:
-            details=detection_details(selected)
-            self.pinyon_result.setPlainText("No prepared Pinyon 0.9.5 install found. Browse to its built source folder."+("\n\n"+details if details else ""))
-
-    def pick_pinyon_launcher(self):
-        p=QFileDialog.getOpenFileName(self,"Choose Pinyon launcher or game EXE","","Executables (*.exe)")[0]
-        if p:
-            self.pinyon_launcher.setText(p)
-            self.detect_pinyon()
-
-    def pick_pinyon_source(self):
-        p=QFileDialog.getExistingDirectory(self,"Choose matching Pinyon source folder",self.pinyon_source.text())
-        if p: self.pinyon_source.setText(p)
-
-    def pick_pinyon_zip(self):
-        p=QFileDialog.getOpenFileName(self,"Choose matching Pinyon source ZIP","","ZIP archives (*.zip)")[0]
-        if p: self.pinyon_source.setText(p)
-
-    def pick_pinyon(self):
-        p=QFileDialog.getExistingDirectory(self,"Choose Pinyon installation",self.pinyon_root.text())
-        if p:
-            self.pinyon_root.setText(p)
-            self.detect_pinyon()
-
-    def run_pinyon(self,optimize):
-        if self.mode or os.name!="nt": return
-        from runtime.pinyon import installation_issues, resolve_install
-        try:
-            launcher=self.pinyon_launcher.text().strip()
-            source=self.pinyon_source.text().strip()
-            root=resolve_install(launcher,self.pinyon_root.text().strip() or None) if launcher else Path(self.pinyon_root.text()).resolve()
-            if optimize and not source:
-                self.pick_pinyon_source()
-                source=self.pinyon_source.text().strip()
-                if not source: raise ValueError("Select matching Pinyon source folder or ZIP before optimizing")
-            issues=installation_issues(root)
-            if issues: raise ValueError("Pinyon preflight:\n"+"\n".join(issues))
-            message="Run Pinyon's trusted native render-test scripts using a private snapshot of the save. Close the game first. Native tests may update ordinary installation caches."
-            if optimize: message+="\n\nA private copy and compiler-profile rebuild can require substantial disk space. No original executable will be replaced. Continue?"
-            else: message+=" Continue?"
-            if QMessageBox.question(self,"Native Pinyon experiment",message)!=QMessageBox.StandardButton.Yes: return
-            if optimize:
-                choice=QFileDialog.getExistingDirectory(self,"Select disk/folder for private build and reports",str(self.store))
-                if not choice: return
-                folder=Path(choice)/("Catalyst-Pinyon-"+uuid.uuid4().hex[:8])
-            else: folder=self.store/"runtime"/uuid.uuid4().hex
-            if folder.resolve().is_relative_to(root): raise ValueError("Choose an output folder outside the Pinyon installation")
-            folder.mkdir(parents=True)
-            config=folder/"config.json"; report=folder/"report.json"
-            cfg={"root":str(root),"backend":self.pinyon_backend.currentText(),"optimize":optimize,
-                 "captures":self.pinyon_captures.value(),"visual_mode":"adaptive" if self.pinyon_visual.currentIndex()==0 else "pixel","pixel_tolerance":self.pinyon_pixel.value(),
-                 "max_changed_fraction":self.pinyon_changed.value()/10000}
-            if launcher: cfg["launcher"]=launcher
-            if optimize: cfg["source"]=source
-            config.write_text(json.dumps(cfg),encoding="utf-8")
-            remember_native(self.store,report)
-            self.pinyon_report=report
-            self.pinyon_stage="Starting native experiment"
-            self.pinyon_log_tail=""
-            self.native_progress.setText(self.pinyon_stage)
-            self.pinyon_result.setPlainText("Native experiment: "+str(folder))
-            self.launch("Pinyon",["--runtime-pinyon",str(config),"--report",str(report)])
-        except (OSError,ValueError) as exc: self.pinyon_result.setPlainText(str(exc))
-
-    def reload_native(self,selected=None):
-        current=selected or self.native_picker.currentData()
-        self.native_rows=native_history(self.store)
-        self.native_picker.blockSignals(True)
-        self.native_picker.clear()
-        for entry in self.native_rows:
-            m=entry["summary"]
-            stamp=datetime.fromtimestamp(entry["modified"]).strftime("%Y-%m-%d %H:%M")
-            self.native_picker.addItem(f"{stamp} · {m['backend']} · {m['status']}",entry["path"])
-        index=self.native_picker.findData(str(current)) if current else -1
-        self.native_picker.setCurrentIndex(max(0,index))
-        self.native_picker.blockSignals(False)
-        self.render_native()
-
-    def selected_native(self):
-        i=self.native_picker.currentIndex()
-        return self.native_rows[i] if 0<=i<len(self.native_rows) else None
-
-    def render_native(self,*_):
-        entry=self.selected_native()
-        self.native_open.setEnabled(entry is not None)
-        self.native_metrics.setVisible(entry is not None)
-        if entry is None:
-            self.native_status.setText("No native experiments yet")
-            self.native_detail.setText("Run Pinyon or import a previous report. Native results are separate from project patch searches.")
-            return
-        m=entry["summary"]
-        confirmed=m["confirmed_speedup"]
-        observed=m["observed_speedup"]
-        gain=(" · Confirmed P99 speedup "+fmt(confirmed,"%")) if confirmed is not None else (
-              " · Observed P99 speedup "+fmt(observed,"%")+" (not confirmed)" if observed is not None else "")
-        self.native_status.setText(m["status"]+gain)
-        self.native_status.setStyleSheet("color:"+GREEN if m["approved"] else "")
-        fill(self.native_metrics,[(r["metric"],fmt(r["baseline"]," "+r["unit"]),fmt(r["candidate"]," "+r["unit"]),
-             "—" if r["delta_percent"] is None else f"{r['delta_percent']:+.2f}%") for r in m["rows"]])
-        for i,r in enumerate(m["rows"]):
-            if r["delta_percent"] is not None and r["delta_percent"]!=0:
-                self.native_metrics.item(i,3).setForeground(QColor(GREEN if r["better"] else "#ff7777"))
-        stable="Passed" if m["stable"] is True else ("Failed" if m["stable"] is False else "Not measured")
-        scope=f"Phase {m['phase_count']} (matched trials)" if m["phase_count"] else "Calibration baseline"
-        self.native_detail.setText(
-            f"Pinyon {m['version']} · {m['backend']} · {m['baseline_profile']} → {m['candidate_profile']} · {scope}\n"
-            f"{m['candidate_count']} built candidate · {m['total_sessions']} game sessions · Original visual: {m['baseline_visual']} · Candidate visual: {m['candidate_visual']} · Timing stability: {stable}\n"
-            "Presentation rate is not display FPS. Negative frame-time change is better. Rejected measurements are not approved gains.")
-
-    def import_native(self):
-        path,_=QFileDialog.getOpenFileName(self,"Import native Pinyon report",str(self.store),"JSON report (*.json)")
-        if not path: return
-        if native_summary(path) is None:
-            QMessageBox.warning(self,"Invalid report","Select a completed native Pinyon report.json.")
-            return
-        try:
-            remember_native(self.store,path)
-            self.reload_native(Path(path).resolve())
-            self.reload_results()
-        except OSError as exc: QMessageBox.warning(self,"Report index",str(exc))
-
-    def view_native(self):
-        entry=self.selected_native()
-        if not entry: return
-        report=read_json(entry["path"])
-        if report is None:
-            QMessageBox.warning(self,"Report unavailable","The original report file was moved or removed.")
-            return
-        self.navigate("Pinyon")
-        self.pinyon_result.setPlainText("Report: "+entry["path"]+"\n"+json.dumps(report,indent=2))
-
     def compare_runtime(self):
         if self.mode or os.name!="nt": return
         try:
@@ -1392,8 +1240,7 @@ class Studio(QMainWindow):
                     QMessageBox.warning(self,"Benchmark","Enter a nonempty JSON array of argument strings."); return
                 args+=["--benchmark-json",json.dumps(command)]
         elif self.use_saved_config.isChecked() and self.project.get("config"): args+=["--config",self.project["config"]]
-        if self.gpu_device_input.text().strip(): args+=["--gpu-device",self.gpu_device_input.text().strip()]
-        args+=["--gpu-index",str(self.gpu_index_input.value())]
+        if self.compiler_cache.isChecked() and "--config" not in args: args+=["--compiler-cache"]
         args+=["--baseline",self.baseline_input.text().strip() or "HEAD"]
         self.launch("Discovery",args)
 
@@ -1439,6 +1286,7 @@ class Studio(QMainWindow):
 
     def request_stop(self):
         if self.mode=="Optimization" and self.folder:
+            self.queue_running=False
             try: (self.folder/"stop.request").touch()
             except OSError as exc:
                 QMessageBox.warning(self,"Stop request failed",str(exc)); return
@@ -1471,8 +1319,62 @@ class Studio(QMainWindow):
             from PySide6.QtCore import QUrl
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.folder)))
 
+    def enqueue_project(self):
+        if self.mode or self.queue_running or not self.project: return
+        from .autopilot import prepare_job
+        p=self.project
+        try:
+            manifest=read_json(p.get("mutations",""))
+            manifest=apply_preset(manifest,self.autopilot_mode.currentText(),self.store,p["id"],self.memory_key.text().strip())
+            if self.strategy.currentIndex():
+                manifest["strategy"]=self.strategy.currentText()
+                if manifest["strategy"]!="adaptive": manifest["iterative_refinement"]=False
+            if self.candidate_limit.value(): manifest["max_candidates"]=self.candidate_limit.value()
+            if self.time_limit.value(): manifest["max_wall_seconds"]=self.time_limit.value()
+            job=prepare_job(self.store,p,manifest,self.baseline_input.text().strip() or "HEAD")
+        except (ValueError,OSError,RuntimeError,TypeError) as exc:
+            QMessageBox.warning(self,"Queue requires reviewed plan",str(exc)); return
+        if QMessageBox.question(self,"Approve queued experiment",
+            "Queue "+job["name"]+" at "+job["baseline"]+"? Its saved build, test and benchmark commands will run with your privileges when you start the queue. No patch will be applied automatically.")!=QMessageBox.StandardButton.Yes: return
+        self.queue.append(job)
+        self.refresh_page_state()
+
+    def clear_queue(self):
+        if not self.queue_running:
+            self.queue.clear()
+            self.refresh_page_state()
+
+    def run_queue(self):
+        if self.mode or self.queue_running or not self.queue: return
+        self.queue_running=True
+        self.start_next_job()
+
+    def start_next_job(self):
+        if not self.queue_running or self.mode: return
+        if not self.queue:
+            self.queue_running=False
+            self.refresh_page_state()
+            return
+        job=self.queue.pop(0)
+        index=next((i for i,p in enumerate(self.projects) if p["id"]==job["project_id"] and p["repo"]==job["repo"]),None)
+        if index is None:
+            self.queue.insert(0,job); self.queue_running=False
+            QMessageBox.warning(self,"Queue paused","The reviewed project source changed. Clear and re-queue this job.")
+            self.refresh_page_state(); return
+        self.select_project(index)
+        self.folder=self.store/"runs"/job["project_id"]/(datetime.now().strftime("%Y%m%d-%H%M%S")+"-"+uuid.uuid4().hex[:8])
+        self.folder.mkdir(parents=True)
+        (self.folder/"mutations.json").write_text(json.dumps(job["manifest"],indent=2),encoding="utf-8")
+        config=self.folder/"config.json"
+        config.write_text(json.dumps(job["config"],indent=2),encoding="utf-8")
+        (self.folder/"run.json").write_text(json.dumps({"baseline":job["baseline"],"config":str(config),"repo":job["repo"]}),encoding="utf-8")
+        self.selected_id=None
+        self.navigate("Live Monitor")
+        self.launch("Optimization",["--repo",job["repo"],"--config",str(config),"--mutations",str(self.folder/"mutations.json"),
+            "--baseline",job["baseline"],"--patch-dir",str(self.folder/"patches"),"--report",str(self.folder/"report.json"),"--stop-file",str(self.folder/"stop.request")])
+
     def optimize(self,resume=False):
-        if self.mode or self.proc.state()!=QProcess.ProcessState.NotRunning: return
+        if self.mode or self.queue_running or self.proc.state()!=QProcess.ProcessState.NotRunning: return
         if not self.project:
             self.add_project()
             return
@@ -1489,6 +1391,10 @@ class Studio(QMainWindow):
         if not isinstance(manifest,dict):
             QMessageBox.warning(self,"Mutation configuration","Invalid or missing mutation JSON."); return
         if not previous:
+            try:
+                manifest=apply_preset(manifest,self.autopilot_mode.currentText(),self.store,p["id"],self.memory_key.text().strip())
+            except ValueError as exc:
+                QMessageBox.warning(self,"AutoPilot profile",str(exc)); return
             if self.strategy.currentIndex():
                 manifest["strategy"]=self.strategy.currentText()
                 if manifest["strategy"]!="adaptive": manifest["iterative_refinement"]=False
@@ -1515,14 +1421,6 @@ class Studio(QMainWindow):
         text=bytes(self.proc.readAllStandardOutput()).decode("utf-8",errors="replace")
         self.log.moveCursor(QTextCursor.MoveOperation.End)
         self.log.insertPlainText(text)
-        if self.mode=="Pinyon":
-            lines=(self.pinyon_log_tail+text).split("\n")
-            self.pinyon_log_tail=lines.pop()[-4096:]
-            for line in lines:
-                if line.startswith("Pinyon: "):
-                    self.pinyon_stage=line.strip()
-                    self.native_progress.setText(self.pinyon_stage)
-                    self.pinyon_result.appendPlainText(self.pinyon_stage)
         if self.mode=="Optimization" and self.folder:
             with (self.folder/"engine.log").open("a",encoding="utf-8") as log: log.write(text)
 
@@ -1541,21 +1439,19 @@ class Studio(QMainWindow):
             self.combo.setEnabled(True)
             self.last_gpu_sample=0
             if index is not None: self.refresh_projects(index)
+            scan=self.auto_scan_after_import and index is not None
+            self.auto_scan_after_import=False
             self.refresh_page_context()
             self.refresh()
+            if scan:
+                self.navigate("Discovery")
+                self.build_choice.setCurrentIndex(0)
+                self.benchmark_input.clear()
+                self.use_saved_config.setChecked(False)
+                QTimer.singleShot(0,self.discover)
             return
         if self.mode=="Runtime":
             self.car_result.setPlainText(self.log.toPlainText())
-        if self.mode=="Pinyon":
-            report=self.pinyon_report
-            summary=native_summary(report) if report else None
-            self.reload_native(report if summary else None)
-            self.native_progress.setText("")
-            if summary:
-                self.pinyon_result.setPlainText(summary["status"]+"\n"+self.native_detail.text()+"\n\nFull report: "+str(report)+"\nSee Dashboard for measured timings.")
-            else:
-                self.pinyon_result.setPlainText(self.log.toPlainText())
-                self.native_progress.setText("Latest native run ended without a completed report; see Pinyon log.")
         if self.mode=="Benchmark":
             self.refresh_benchmark_history()
             self.app_result.setPlainText(("Report: "+str(self.app_report)+"\n"+self.app_report.read_text(encoding="utf-8")) if code==0 and self.app_report.is_file() else self.log.toPlainText())
@@ -1571,6 +1467,8 @@ class Studio(QMainWindow):
             if detail:
                 self.log.appendPlainText("\nBaseline failure: "+str(detail))
                 with (self.folder/"engine.log").open("a",encoding="utf-8") as log: log.write("\nBaseline failure: "+str(detail))
+        advance=self.queue_running and self.mode=="Optimization" and code==0 and not stopped
+        if not advance: self.queue_running=False
         self.finish_dashboard_result(code,"Stopped" if stopped and code==0 else None)
         self.status.setText("● Stopped safely — review report" if stopped and code==0 else ("● Engine ready" if code==0 else f"● Run failed (exit {code}) — see log"))
         self.refresh_page_context()
@@ -1579,6 +1477,7 @@ class Studio(QMainWindow):
         self.mode=None
         self.last_gpu_sample=0
         self.refresh()
+        if advance: QTimer.singleShot(0,self.start_next_job)
 
     def render_discovery(self):
         rows=[(r["rule"],r["path"]+":"+str(r["line"]),"Marked") for r in self.discovery.get("marked_sites",[])]
@@ -1633,7 +1532,7 @@ class Studio(QMainWindow):
         budget=self.run_data.get("report",{}).get("budget",{})
         self.metrics["Experiments"].setText(str(budget.get("experiments_used",len(rows))) + ("" if budget else " candidates"))
         self.metrics["Validation"].setText("Tests passed" if best.get("validated") is True else ("Candidate tests passed" if rows and all(r["validated"] is True for r in rows) else "—"))
-        self.metrics["Status"].setText("Reviewable" if winners else ("Running" if self.mode else ("No approved candidate" if self.run_data.get("completed") else "Idle")))
+        self.metrics["Status"].setText("Reviewable" if winners else ("Running" if self.mode=="Optimization" else ("No approved candidate" if self.run_data.get("completed") else "Idle")))
         self.metrics["Performance Gain"].setStyleSheet("color:"+GREEN if winners else "")
         if getattr(self,"_last_rows",None)!=rows:
             history_rows=[(r["id"],r["rule"],r["path"],fmt(r["result"]),fmt(r["reduction"],"%"),
