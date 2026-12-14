@@ -11,3 +11,7 @@ Run python tools/studio_smoke.py for an offscreen Qt smoke test.
 ## Standalone Windows distribution
 
 The Windows EXE workflow builds one `CatalystStudio.exe` containing the Qt runtime, engine worker and dependencies. It tests the frozen engine on a real fixture, then starts the bundled GUI offscreen and checks that it can execute the bundled worker. Download the successful run's artifact from GitHub Actions and extract the EXE. It is unsigned; Windows may warn about an unknown publisher. Git and target-specific toolchains remain external prerequisites. For Python target workloads only, install the target Python interpreter and dependencies or point `CATALYST_PYTHON` to its absolute executable path. Studio does not require Python or pip on the host. No native GPU counter support is added by packaging.
+
+## v0.8.1 navigation and visual correction
+
+All ten sidebar entries now open separate in-window pages, rather than focusing a dashboard panel or opening an informational popup. Projects, Discovery, Optimizer, Live Monitor, Validation, Patch Review, Experiment Log, Hardware and Settings share the existing run evidence. Settings saves executable overrides. The header restores the faceted orange C emblem, white title and stacked subtitle. Both source and packaged smoke tests click every sidebar button. Visual comparison on the physical display remains required.
