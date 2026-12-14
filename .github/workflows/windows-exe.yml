@@ -28,6 +28,9 @@ jobs:
           $env:CATALYST_PYTHON = (Get-Command python).Source
           & .\dist\CatalystEngine.exe --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Exercise the bundled CAR CLI without desktop input on CI.
+          & .\dist\CatalystEngine.exe --runtime-replay missing-car-plan.json --runtime-exe missing-game.exe
+          if ($LASTEXITCODE -ne 1) { throw "CAR must fail closed on a missing replay plan" }
           & .\dist\CatalystEngine.exe --repo . --discover --config examples/composition-benchmark.json --plan-dir exe-discovery
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & .\dist\CatalystEngine.exe --repo . --config examples/mutation-benchmark.json --mutations examples/mutations.json --patch-dir exe-patches --report exe-report.json

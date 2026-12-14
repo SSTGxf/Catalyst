@@ -652,6 +652,10 @@ class Studio(QMainWindow):
         self.car_captures=QSpinBox(); self.car_captures.setRange(3,9); self.car_captures.setValue(5)
         form=QFormLayout()
         for field,title in ((self.car_seconds,"Total replay seconds"),(self.car_warmup,"Navigation / warmup seconds"),(self.car_startup,"Startup delay seconds"),(self.car_captures,"Timing captures per version")): form.addRow(title,field)
+        self.car_pixel=QSpinBox(); self.car_pixel.setRange(0,255); self.car_pixel.setValue(0)
+        self.car_changed=QSpinBox(); self.car_changed.setRange(0,10000); self.car_changed.setValue(0)
+        form.addRow("Pixel channel tolerance (0–255)",self.car_pixel)
+        form.addRow("Allowed changed pixels (basis points; 100 = 1%)",self.car_changed)
         runtime.addLayout(form)
         runtime.addWidget(label("Windowed mode, same initial state and resolution. F12 aborts. Do not switch windows during replay.","muted"))
         row=QHBoxLayout()
@@ -897,7 +901,7 @@ class Studio(QMainWindow):
     def compare_runtime(self):
         if self.mode or os.name!="nt": return
         try:
-            cfg={"baseline":self.car_base.text(),"plan":self.car_plan.text(),"presentmon":self.car_pm.text(),"args":json.loads(self.car_args.text()),"captures":self.car_captures.value()}
+            cfg={"baseline":self.car_base.text(),"plan":self.car_plan.text(),"presentmon":self.car_pm.text(),"args":json.loads(self.car_args.text()),"captures":self.car_captures.value(),"pixel_tolerance":self.car_pixel.value(),"max_changed_fraction":self.car_changed.value()/10000}
             if self.car_candidate.text().strip(): cfg["candidate"]=self.car_candidate.text()
             for key in ("baseline","plan","presentmon","candidate"):
                 if key in cfg and (not Path(cfg[key]).is_absolute() or not Path(cfg[key]).is_file()): raise ValueError("Select a valid "+key+" file")

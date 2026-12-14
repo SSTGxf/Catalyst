@@ -120,7 +120,10 @@ class Desktop:
         if [w,h]!=size: raise RuntimeError("Client size changed from recorded workload")
         if e["kind"]=="move":
             if not self.u.SetCursorPos(x+e["x"],y+e["y"]): raise RuntimeError("Mouse move failed")
-        else: self.send(e["kind"],e["code"],e["down"])
+        else:
+            if e["kind"]=="button" and e["down"] and self.cursor((x,y,w,h)) is None:
+                raise RuntimeError("Mouse is outside target client")
+            self.send(e["kind"],e["code"],e["down"])
 
     def release(self):
         for kind,code in list(self.injected):
@@ -133,6 +136,8 @@ class Desktop:
         if [w,h]!=size: raise RuntimeError("Client size changed")
         im=ImageGrab.grab(bbox=(x,y,x+w,y+h),all_screens=True).convert("RGB")
         if self.bounds()!=(x,y,w,h) or im.size!=(w,h): raise RuntimeError("Target moved during capture")
+        if all(lo==hi for lo,hi in im.getextrema()):
+            raise RuntimeError("Uniform screenshot; capture may be blank or unavailable")
         return im
 
     def close(self):

@@ -109,7 +109,8 @@ def replay(exe,args,plan,*,presentmon=None,csv=None,frames=None):
                 capture=subprocess.Popen([str(pm),"--process_id",str(proc.pid),"--output_file",str(Path(csv).absolute()),
                     "--session_name","Catalyst-CAR-"+uuid.uuid4().hex,"--v1_metrics","--timed",
                     str(plan["seconds"]-plan["warmup_seconds"]),"--terminate_after_timed","--no_console_stats"],
-                    stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                    stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
+                    creationflags=subprocess.CREATE_NO_WINDOW)
         wait_until(proc,desk,start+plan["seconds"],plan["size"])
         if capture:
             deadline=time.monotonic()+10
