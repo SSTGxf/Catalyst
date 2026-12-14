@@ -8,6 +8,11 @@ def baseline_anchor(report):
         return report["gpu_objective"]["metrics"]["baseline"]["total"]["median_ns"]
     return report["revisions"]["baseline"]["median_seconds"]
 
+def candidate_anchor(report):
+    if "gpu_objective" in report:
+        return report["gpu_objective"]["metrics"]["candidate"]["total"]["median_ns"]
+    return report["revisions"]["candidate"]["median_seconds"]
+
 def trial_evidence(report,anchor):
     if "gpu_objective" in report:
         m=report["gpu_objective"]["metrics"]

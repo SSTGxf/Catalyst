@@ -293,7 +293,7 @@ class Studio(QMainWindow):
         brandbox.addWidget(label("Optimization Engine for High-Performance Computing","muted"))
         top.addLayout(brandbox)
         top.addStretch()
-        top.addWidget(label("v0.9.2  •  hardware-aware search","muted"))
+        top.addWidget(label("v0.9.3  •  incremental confirmation","muted"))
         top.setContentsMargins(12,4,12,4)
         outer.addLayout(top)
         body = QHBoxLayout()
@@ -988,7 +988,9 @@ class Studio(QMainWindow):
         if not isinstance(manifest,dict):
             QMessageBox.warning(self,"Mutation configuration","Invalid or missing mutation JSON."); return
         if not previous:
-            if self.strategy.currentIndex(): manifest["strategy"]=self.strategy.currentText()
+            if self.strategy.currentIndex():
+                manifest["strategy"]=self.strategy.currentText()
+                if manifest["strategy"]!="adaptive": manifest["iterative_refinement"]=False
             if self.candidate_limit.value(): manifest["max_candidates"]=self.candidate_limit.value()
             if self.time_limit.value(): manifest["max_wall_seconds"]=self.time_limit.value()
         meta=read_json(previous/"run.json",{}) if previous else {}

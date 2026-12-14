@@ -44,7 +44,7 @@ def device_identity(report):
 
 def scope_key(sha,cfg,manifest,baseline_report,host,version):
     # Search order, budget and output destination do not affect measurement scope.
-    policy={k:manifest.get(k) for k in ("max_relative_mad","min_win_fraction","objectives","primary_weight","max_baseline_drift_percent","finalists")}
+    policy={k:manifest.get(k) for k in ("max_relative_mad","min_win_fraction","objectives","primary_weight","max_baseline_drift_percent","finalists","parent_confirmation")}
     return digest({"baseline":sha,"configuration":cfg,"policy":policy,"version":version,
                    "machine":digest(platform.node()),"platform":platform.platform(),
                    "host":host,"device":device_identity(baseline_report),

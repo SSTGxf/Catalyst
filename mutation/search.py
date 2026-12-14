@@ -31,7 +31,7 @@ def configure_timing_policy(manifest):
 
 def load_manifest(path):
     data = json.loads(Path(path).read_text(encoding="utf-8"))
-    if not isinstance(data, dict) or set(data) - {"files", "rules", "max_candidates", "max_relative_mad", "min_win_fraction", "max_changes", "strategy", "seed", "pool_size", "domains", "exclude_combinations", "baseline_retries", "measurement_retries", "objectives", "primary_weight", "history", "max_experiments", "max_wall_seconds", "site_priorities", "progressive_depth", "finalists", "consolidate", "max_baseline_drift_percent", "adaptive_sampling", "expected_baseline", "iterative_refinement", "cache_target_bytes"}:
+    if not isinstance(data, dict) or set(data) - {"files", "rules", "max_candidates", "max_relative_mad", "min_win_fraction", "max_changes", "strategy", "seed", "pool_size", "domains", "exclude_combinations", "baseline_retries", "measurement_retries", "objectives", "primary_weight", "history", "max_experiments", "max_wall_seconds", "site_priorities", "progressive_depth", "finalists", "consolidate", "max_baseline_drift_percent", "adaptive_sampling", "expected_baseline", "iterative_refinement", "cache_target_bytes", "parent_confirmation"}:
         raise ValueError("Invalid mutation manifest")
     files = data.get("files")
     if not isinstance(files, list) or not files or len(files) > 100 or any(
@@ -117,7 +117,7 @@ def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=N
     start=time.monotonic()
     experiment_count=0
     retries=manifest.get("measurement_retries",0)
-    max_experiments=manifest.get("max_experiments",2*(1+retries)*manifest["max_candidates"]+manifest["baseline_retries"]+1+manifest["finalists"]+2*(1+retries)*int(manifest["consolidate"]))
+    max_experiments=manifest.get("max_experiments",2*(1+retries)*manifest["max_candidates"]+manifest["baseline_retries"]+1+manifest["finalists"]+2*(1+retries)*int(manifest["consolidate"])+(manifest["max_candidates"] if manifest["parent_confirmation"] else 0))
     wall_limit=manifest.get("max_wall_seconds")
     stop_path=Path(stop_file).resolve() if stop_file else None
     def stop_requested():
@@ -319,14 +319,29 @@ def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=N
                             break
                         phase_cfg=next_config(phase_cfg,manifest["adaptive_sampling"])
                     return row[phase]["decision"]
-                row["decision"] = phase_trial("initial",1)
-                if row["decision"]=="promising" and not budget_available():
+                parent_id=selection.get("refinement_parent") if manifest["parent_confirmation"] else None
+                parent=next((r for r in records if r["id"]==parent_id and r["decision"]=="review_required"),None)
+                reserve=int(parent is not None)
+                row["decision"] = phase_trial("initial",1+reserve)
+                if row["decision"]=="promising" and not budget_available(1+reserve):
                     row["decision"]="confirmation_budget_exhausted"
                 if row["decision"] == "promising":
-                    confirmed=phase_trial("confirmation",0)
+                    confirmed=phase_trial("confirmation",reserve)
                     row["decision"] = ("review_required" if confirmed == "promising"
                                        else confirmed if confirmed in ("validation_failed","gpu_profile_failed","gpu_regression","gpu_correctness_failed","timing_policy_failed","secondary_objective_failed","baseline_drift")
                                        else "not_reproduced")
+                    if row["decision"] == "review_required" and parent is not None:
+                        row["parent_id"]=parent["id"]
+                        if stop_requested() or not budget_available():
+                            row["decision"]="parent_confirmation_budget_exhausted"
+                        else:
+                            experiment_count+=1
+                            report=experiment(str(clone),phase_cfg,parent["commit"],candidate)
+                            from .trials import candidate_anchor
+                            row["parent_measurements"]=report
+                            row["parent_confirmation"]=assess_trial(report,manifest,candidate_anchor(parent["confirmation_measurements"]),assess)
+                            if row["parent_confirmation"]["decision"]!="promising":
+                                row["decision"]="parent_not_improved"
                     if row["decision"] == "review_required":
                         patch = output/(name+".patch")
                         git("diff", "--binary", "--no-ext-diff", "--no-textconv",

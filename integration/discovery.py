@@ -285,6 +285,7 @@ def discover(repo,baseline="HEAD",benchmark=None,build_system=None,compiler_cach
             if target is not None: manifest["cache_target_bytes"]=target
         if len(domains)>1 and not adapter:
             manifest["iterative_refinement"]=True
+            manifest["parent_confirmation"]=True
         if adapter:
             manifest.update(max_changes=1,max_candidates=len(automatic),strategy="exhaustive",progressive_depth=False)
         if profile:

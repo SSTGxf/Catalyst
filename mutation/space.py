@@ -49,6 +49,8 @@ def configure_search(manifest):
         raise ValueError("site_priorities must map marked sites to scores in [0,1]")
     if type(manifest.setdefault("progressive_depth",False)) is not bool:
         raise ValueError("progressive_depth must be boolean")
+    if type(manifest.setdefault("parent_confirmation",False)) is not bool:
+        raise ValueError("parent_confirmation must be boolean")
     cache=manifest.get("cache_target_bytes")
     if cache is not None and (type(cache) is not int or not 1<=cache<=2**40):
         raise ValueError("Invalid cache_target_bytes")
@@ -192,6 +194,7 @@ class Scheduler:
         self.prior_rewards={}
         self.prior_candidates={}
         self.confirmed_candidates={}
+        self.confirmed_ids={}
         self.visited=set()
         self.refinement_parents={}
         self.refinement_count=0
@@ -242,6 +245,11 @@ class Scheduler:
         event={"selection":reason,"priority":score,"remaining_pool":len(self.pending)}
         if key in self.refinement_parents:
             event["refinement_parent"]=self.refinement_parents[key]
+        if self.cfg["parent_confirmation"]:
+            parents=[p for p in self.confirmed_ids if len(p)<len(key) and set(p)<=set(key)]
+            if parents:
+                best=max(parents,key=lambda p:(self.confirmed_candidates[p],len(p),p))
+                event["refinement_parent"]=self.confirmed_ids[best]
         self.history.append(event)
         return candidate,event
 
@@ -301,6 +309,7 @@ class Scheduler:
             reward=self.reward(row)
             # Only current independently confirmed observations receive full credit.
             self.confirmed_candidates[tuple(sorted(keys))]=reward
+            if row.get("id"): self.confirmed_ids[tuple(sorted(keys))]=row["id"]
             if reward>0:
                 for key in keys:
                     self.rewards[key]=max(reward/len(keys),self.rewards.get(key,0))
