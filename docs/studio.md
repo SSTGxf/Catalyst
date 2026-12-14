@@ -31,3 +31,5 @@ The tested EXE, checksum and source revision are now tracked at the root of `mai
 ### v0.8.3 dependency hotfix
 
 Studio passes saved tool paths explicitly to the engine, and frozen Python discovery excludes Microsoft Store alias stubs, checks common installation directories and Windows Python registry entries. Experiments using `{python}` probe the chosen interpreter before cloning and print the resolved path. The packaged smoke test checks saved Python settings reach the worker. Baseline errors appear in Live Monitor. This hotfix does not yet add ZIP imports or bundled runtimes.
+
+Experiment reports mark missing optional CMake as not_required; direct cmake commands require a successful preflight. Indirect tool dependencies remain the operator's responsibility. CLI diagnostics are opt-in with --log-toolchain, preserving clean stderr on successful CLI execution.

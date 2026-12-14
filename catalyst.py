@@ -32,7 +32,7 @@ from validation.regression import configure_regressions, regression_checks
 from validation.policy import configure_policy, validation_gate, timing_gate
 
 from git_tools import find_git
-from toolchain import find_cmake, doctor, tracked_build_cache
+from toolchain import find_cmake, doctor, tracked_build_cache, experiment_toolchain
 from provenance import configure_provenance, identity
 
 from profiling.gpu.config import configure_gpu
@@ -352,7 +352,8 @@ def main():
     parser.add_argument("--compiler-cache", action="store_true", help="Propose an existing ccache/sccache launcher for CMake")
     parser.add_argument("--resume-from", help="Recover planning evidence from a previous v0.6.9 patch directory")
     parser.add_argument("--stop-file", help="Cooperative stop request file for mutation search")
-    parser.add_argument("--doctor", action="store_true", help="Check Git and optional CMake availability")
+    parser.add_argument("--doctor", action="store_true", help="Check Git, Python and CMake availability")
+    parser.add_argument("--log-toolchain", action="store_true", help="Print preflight diagnostics to stderr for interactive launchers")
     args = parser.parse_args()
     if args.git:
         os.environ["CATALYST_GIT"] = args.git
@@ -408,13 +409,20 @@ def main():
         if report_path.exists():
             raise ValueError("Report already exists; choose a new path")
         cfg = load_config(args.config)
-        tools_status = doctor()
+        tools_status = experiment_toolchain(cfg)
+        if tools_status["cmake"]["required"] and tools_status["cmake"]["status"]!="ok":
+            raise ValueError("Required CMake: "+tools_status["cmake"]["error"])
         if needs_python(cfg):
             tools_status["python"]=python_doctor()
             if tools_status["python"]["status"]!="ok":
                 raise ValueError(tools_status["python"]["error"])
             os.environ["CATALYST_PYTHON"]=tools_status["python"]["executable"]
-            print("Target Python: "+tools_status["python"]["executable"],file=sys.stderr,flush=True)
+            tools_status["python"]["required"]=True
+        else:
+            tools_status["python"]={"status":"not_required","required":False,"note":"No {python} token; explicit commands are validated by execution."}
+        if args.log_toolchain:
+            for name,info in tools_status.items():
+                print(f"{name}: {info['status']} — {info.get('executable',info.get('note',info.get('error','')))}",file=sys.stderr,flush=True)
         git_status = tools_status["git"]
         if git_status["status"] != "ok":
             raise RuntimeError(git_status["error"])

@@ -42,6 +42,23 @@ def cmake_doctor():
 def doctor():
     return {**git_doctor(),"cmake":cmake_doctor()}
 
+def requires_cmake(obj):
+    """Direct cmake invocations require Catalyst's CMake locator."""
+    if isinstance(obj,dict):
+        return any(requires_cmake(v) for v in obj.values())
+    if isinstance(obj,list):
+        return bool(obj and obj[0]=="cmake") or any(requires_cmake(v) for v in obj)
+    return False
+
+def experiment_toolchain(cfg):
+    result=doctor()
+    result["git"]["required"]=True
+    result["cmake"]["required"]=requires_cmake(cfg)
+    if result["cmake"]["status"]=="error" and not result["cmake"]["required"]:
+        result["cmake"]["status"]="not_required"
+        result["cmake"]["note"]="No direct CMake commands in this experiment."
+    return result
+
 def tracked_build_cache(cwd,run,timeout):
     # Inspect the committed tree, not generated working-tree artifacts.
     paths=run(["git","ls-tree","-r","--name-only","-z","HEAD"],cwd,timeout,capture=True)
