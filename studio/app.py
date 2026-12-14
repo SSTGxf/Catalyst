@@ -293,7 +293,7 @@ class Studio(QMainWindow):
         brandbox.addWidget(label("Optimization Engine for High-Performance Computing","muted"))
         top.addLayout(brandbox)
         top.addStretch()
-        top.addWidget(label("v0.8.9  •  benchmarking & optimization","muted"))
+        top.addWidget(label("v0.9.0  •  reproducible benchmarking","muted"))
         top.setContentsMargins(12,4,12,4)
         outer.addLayout(top)
         body = QHBoxLayout()
@@ -626,9 +626,18 @@ class Studio(QMainWindow):
         self.app_gpu=QComboBox(); self.app_gpu.addItems(["Disabled","windows_cim","nvidia_smi","linux_amdgpu"])
         self.app_gpu_adapter=QLineEdit(); self.app_gpu_adapter.setPlaceholderText("Explicit adapter ID (LUID, GPU UUID or cardN)")
         gpu_row=QHBoxLayout(); gpu_row.addWidget(self.app_gpu); gpu_row.addWidget(self.app_gpu_adapter,1); benches.addLayout(gpu_row)
+        self.app_metric=QLineEdit(); self.app_metric.setPlaceholderText('Optional metric JSON: {"name":"fps","unit":"fps","direction":"higher","work_key":"frames"}')
+        benches.addWidget(self.app_metric)
+        self.app_reproduce=QCheckBox("Independently repeat benchmark")
+        benches.addWidget(self.app_reproduce)
         self.app_start=action(benches,"Run application benchmark",self.benchmark_application)
         self.app_result=QPlainTextEdit(); self.app_result.setReadOnly(True)
         benches.addWidget(self.app_result,1)
+        self.app_history=table(["Baseline","Candidate","Baseline ms","Candidate ms","Speedup","Reproduced"])
+        self.app_history.cellClicked.connect(self.open_benchmark_history)
+        benches.addWidget(self.app_history,1)
+        h=QHBoxLayout(); action(h,"Refresh history",self.refresh_benchmark_history); action(h,"Export history CSV",self.export_benchmark_history); benches.addLayout(h)
+        self.refresh_benchmark_history()
         discovery=page("Discovery","Inspect committed source and review proposed optimization opportunities.")
         self.discovery_detail=table(["Rule / type","Source / blocker","Evidence"])
         discovery.addWidget(self.discovery_detail,1)
@@ -825,6 +834,23 @@ class Studio(QMainWindow):
         self.proc.start()
         self.refresh_page_state()
 
+    def refresh_benchmark_history(self):
+        from benchmarking.history import history
+        self.app_history_rows=history(self.store/"benchmarks")
+        fill(self.app_history,[(Path(r["baseline"]).name,Path(r["candidate"]).name,fmt(r["baseline_ms"]),fmt(r["candidate_ms"]),fmt(r["speedup"]),r["reproduced"]) for r in self.app_history_rows])
+
+    def open_benchmark_history(self,row,column):
+        if self.mode or not 0<=row<len(self.app_history_rows): return
+        try: self.app_result.setPlainText(Path(self.app_history_rows[row]["path"]).read_text(encoding="utf-8"))
+        except OSError as exc: self.app_result.setPlainText(str(exc))
+
+    def export_benchmark_history(self):
+        from benchmarking.history import export_csv
+        path=QFileDialog.getSaveFileName(self,"Export benchmark history","benchmarks.csv","CSV (*.csv)")[0]
+        if path:
+            try: export_csv(self.store/"benchmarks",path)
+            except OSError as exc: self.app_result.setPlainText(str(exc))
+
     def benchmark_application(self):
         if self.mode or self.proc.state()!=QProcess.ProcessState.NotRunning: return
         try:
@@ -835,6 +861,8 @@ class Studio(QMainWindow):
                     raise ValueError("Select an executable and a JSON array of argument strings")
                 return {"argv":[str(path),*values],"cwd":str(path.parent)}
             cfg={"baseline":target(self.app_baseline,self.app_args),"samples":self.app_samples.value(),"warmups":self.app_warmups.value(),"timeout_seconds":self.app_timeout.value(),"telemetry":self.app_telemetry.isChecked(),"hardware":self.app_hardware.isChecked()}
+            cfg["reproduce"]=self.app_reproduce.isChecked()
+            if self.app_metric.text().strip(): cfg["metric"]=json.loads(self.app_metric.text())
             if self.app_gpu.currentText()!="Disabled": cfg["gpu"]={"backend":self.app_gpu.currentText(),"adapter":self.app_gpu_adapter.text().strip()}
             if self.app_candidate.text().strip(): cfg["candidate"]=target(self.app_candidate,self.app_candidate_args)
             if QMessageBox.question(self,"Trusted workloads only","These programs run with your account privileges. Confirm finite, equivalent workloads and trusted executables.")!=QMessageBox.StandardButton.Yes: return
@@ -1005,6 +1033,7 @@ class Studio(QMainWindow):
             self.refresh()
             return
         if self.mode=="Benchmark":
+            self.refresh_benchmark_history()
             self.app_result.setPlainText(("Report: "+str(self.app_report)+"\n"+self.app_report.read_text(encoding="utf-8")) if code==0 and self.app_report.is_file() else self.log.toPlainText())
         if self.mode=="Discovery" and self.active_plan and code==0:
             self.discovery=read_json(self.active_plan/"discovery.json",{}) or {}

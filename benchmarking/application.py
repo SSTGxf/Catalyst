@@ -35,7 +35,7 @@ def fingerprint(path):
             digest.update(chunk)
     return digest.hexdigest()
 
-def timed(target, timeout):
+def timed(target, timeout, metric=None):
     # No shell, no pipe buffering deadlocks; measure launch through exit.
     with tempfile.TemporaryFile() as log:
         start=time.perf_counter()
@@ -45,6 +45,9 @@ def timed(target, timeout):
         if proc.returncode:
             log.seek(max(0,log.tell()-4096))
             raise RuntimeError(f"Workload exited {proc.returncode}: "+log.read().decode(errors="replace"))
+        if metric:
+            from .metrics import parse
+            return elapsed,parse(log,metric)
     return elapsed
 
 def summarize(values):
@@ -54,7 +57,7 @@ def summarize(values):
             "relative_mad":mad/median if median else None}
 
 def benchmark(config):
-    if not isinstance(config,dict) or set(config)-{"baseline","candidate","samples","warmups","timeout_seconds","telemetry","hardware","gpu"}:
+    if not isinstance(config,dict) or set(config)-{"baseline","candidate","samples","warmups","timeout_seconds","telemetry","hardware","gpu","metric","reproduce"}:
         raise ValueError("Unknown application benchmark option")
     targets={"baseline":_target(config.get("baseline"))}
     if "candidate" in config:
@@ -70,18 +73,38 @@ def benchmark(config):
         raise ValueError("hardware must be boolean")
     from .hardware import gpu_options
     gpu=gpu_options(config["gpu"]) if "gpu" in config else None
+    from .metrics import options,describe,compare
+    metric=options(config["metric"]) if "metric" in config else None
+    reproduce=config.get("reproduce",False)
+    if type(reproduce) is not bool:
+        raise ValueError("reproduce must be boolean")
     hashes={k:fingerprint(v["argv"][0]) for k,v in targets.items()}
     def ensure_identity(k):
         if fingerprint(targets[k]["argv"][0])!=hashes[k]:
             raise RuntimeError("Executable changed during benchmark: "+k)
-    times={k:[] for k in targets}
     labels=list(targets)
-    for i in range(warmups+samples):
-        for k in labels if i%2==0 else reversed(labels):
-            elapsed=timed(targets[k],timeout)
-            if i>=warmups:
-                times[k].append(elapsed)
+    work=[]
+    def phase(reverse=False):
+        times={k:[] for k in targets}
+        metrics={k:[] for k in targets}
+        for i in range(warmups+samples):
+            for k in labels if (i+int(reverse))%2==0 else reversed(labels):
+                if metric:
+                    elapsed,record=timed(targets[k],timeout,metric)
+                    if i>=warmups:
+                        metrics[k].append(record["value"])
+                        if record["work"] is not None: work.append(record["work"])
+                else:
+                    elapsed=timed(targets[k],timeout)
+                if i>=warmups: times[k].append(elapsed)
+        return times,metrics
+    times,metrics=phase()
     rows={k:{**targets[k],"sha256":hashes[k],**summarize(times[k])} for k in labels}
+    if metric:
+        for k in labels: rows[k]["application_metric"]=describe(metrics[k])
+    confirmation=phase(True) if reproduce else None
+    if work and len(set(work))!=1:
+        raise ValueError("Reported work count differed across measured runs")
     if telemetry or hardware:
         from profiling.telemetry import TelemetryProfiler
         for k in labels:
@@ -100,7 +123,7 @@ def benchmark(config):
         ensure_identity(k)
     result={"schema_version":1,"mode":"application_benchmark","status":"measured",
             "host":{"platform":platform.platform(),"machine":platform.machine(),"logical_cpus":os.cpu_count()},
-            "settings":{"samples":samples,"warmups":warmups,"timeout_seconds":timeout,"telemetry":telemetry,"hardware":hardware,"gpu":gpu},
+            "settings":{"samples":samples,"warmups":warmups,"timeout_seconds":timeout,"telemetry":telemetry,"hardware":hardware,"gpu":gpu,"metric":metric,"reproduce":reproduce},
             "targets":rows,"correctness":"not_verified","limitations":[
                 "Wall time includes process startup and shutdown; interactive applications must exit after a reproducible workload.",
                 "Only executable hashes are recorded, not libraries, assets or inputs.",
@@ -114,4 +137,19 @@ def benchmark(config):
                               "paired_win_fraction":sum(x>y for x,y in zip(times["baseline"],times["candidate"]))/samples,
                               "stable":all(r["relative_mad"] is not None and r["relative_mad"]<=.05 for r in rows.values()),
                               "interpretation":"descriptive_only"}
+    if metric:
+        result["metric"]=metric
+        result["reported_work_count"]=work[0] if work else None
+        if "candidate" in rows:
+            result["metric_comparison"]=compare(metrics["baseline"],metrics["candidate"],metric["direction"]=="higher")
+    if confirmation:
+        ct,cm=confirmation
+        result["confirmation"]={"targets":{k:summarize(ct[k]) for k in labels}}
+        if metric:
+            for k in labels: result["confirmation"]["targets"][k]["application_metric"]=describe(cm[k])
+        if "candidate" in rows:
+            first=compare(metrics["baseline"],metrics["candidate"],metric["direction"]=="higher") if metric else compare(times["baseline"],times["candidate"],False)
+            second=compare(cm["baseline"],cm["candidate"],metric["direction"]=="higher") if metric else compare(ct["baseline"],ct["candidate"],False)
+            result["confirmation"]["comparison"]=second
+            result["confirmation"]["reproduced_signal"]=first["promising"] and second["promising"]
     return result
