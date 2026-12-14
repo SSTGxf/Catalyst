@@ -52,6 +52,22 @@ def load_run(folder):
                 objective=report.get("objective") or ("GPU objective" if baseline_report.get("gpu_objective") else "Wall clock"),
                 completed=bool(report))
 
+def visual_parity(item):
+    """Summarize the least successful reported visual phase without inventing a pass."""
+    raw=item.get("raw",{})
+    phases=[]
+    for name in ("initial","confirmation","parent","finalist"):
+        report=raw.get(name+"_measurements") or {}
+        for case in report.get("validation",{}).get("cases",[]):
+            if case.get("kind") not in ("image","image_sequence"): continue
+            m=case.get("metrics",{})
+            total=m.get("frame_count",1)
+            failed=m.get("failed_frame_count",0 if case.get("status")=="passed" else total)
+            phases.append((name,case.get("status"),total,failed))
+    if not phases: return "Not reported"
+    if any(p[1]!="passed" for p in phases): return "Failed / incomplete"
+    return "Passed ("+str(sum(p[2] for p in phases))+" frame checks)"
+
 def patch_text(folder, item):
     """Only display a bounded, run-local exported patch; never apply it."""
     if not item or item.get("decision") != "review_required" or not item.get("patch"):

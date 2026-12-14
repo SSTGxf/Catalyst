@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QHeaderView, QPlainTextEdit, QFileDialog, QDialog, QDialogButtonBox, QFormLayout,
     QLineEdit, QMessageBox, QScrollArea, QSizePolicy, QMenu, QStackedWidget, QSpinBox, QCheckBox
 )
-from .model import read_json, load_run, patch_text
+from .model import read_json, load_run, patch_text, visual_parity
 
 ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
 FROZEN = getattr(sys, "frozen", False)
@@ -686,7 +686,7 @@ class Studio(QMainWindow):
         self.stop_button=action(live,"Stop after current candidate",self.request_stop)
         live.addWidget(self.log,1)
         validation=page("Validation","Inspect actual candidate decisions and test evidence.")
-        self.validation_table=table(["Candidate","Configured tests","Initial","Confirmation","Finalist","Decision"])
+        self.validation_table=table(["Candidate","Configured tests","Initial","Confirmation","Finalist","Visual parity","Decision"])
         validation.addWidget(self.validation_table,1)
         patch=page("Patch Review","Inspect exported reviewable changes; nothing is applied automatically.")
         self.patch_picker=QComboBox()
@@ -1118,7 +1118,7 @@ class Studio(QMainWindow):
             fill(self.history,history_rows)
             fill(self.history_detail,history_rows)
             fill(self.validation_table,[(r["id"],str(r["validated"]),r["raw"].get("initial",{}).get("decision","—"),
-                 r["raw"].get("confirmation",{}).get("decision","—"),r["raw"].get("finalist",{}).get("decision","—"),r["decision"]) for r in rows])
+                 r["raw"].get("confirmation",{}).get("decision","—"),r["raw"].get("finalist",{}).get("decision","—"),visual_parity(r),r["decision"]) for r in rows])
             self.patch_picker.blockSignals(True)
             self.patch_picker.clear()
             self.patch_picker.addItem("Best reviewable candidate",None)
