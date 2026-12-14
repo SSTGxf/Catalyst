@@ -665,11 +665,18 @@ class Studio(QMainWindow):
         runtime.addLayout(row)
         self.car_result=QPlainTextEdit(); self.car_result.setReadOnly(True); runtime.addWidget(self.car_result,1)
         pinyon=page("Pinyon","Native Pinyon Shift 0.9.5 route, baseline repeatability and isolated compiler tuning. No desktop recording required.")
-        self.pinyon_root=QLineEdit()
+        self.pinyon_launcher=QLineEdit(); self.pinyon_source=QLineEdit(); self.pinyon_root=QLineEdit()
+        row=QHBoxLayout(); row.addWidget(self.pinyon_launcher,1)
+        action(row,"Browse EXE",self.pick_pinyon_launcher)
+        pinyon.addWidget(label("Pinyon launcher or built game EXE")); pinyon.addLayout(row)
+        row=QHBoxLayout(); row.addWidget(self.pinyon_source,1)
+        action(row,"Source folder",self.pick_pinyon_source)
+        action(row,"Source ZIP",self.pick_pinyon_zip)
+        pinyon.addWidget(label("Source folder or ZIP (optimization only)")); pinyon.addLayout(row)
         row=QHBoxLayout(); row.addWidget(self.pinyon_root,1)
         action(row,"Browse",self.pick_pinyon)
         action(row,"Detect",self.detect_pinyon)
-        pinyon.addWidget(label("Prepared installation source folder")); pinyon.addLayout(row)
+        pinyon.addWidget(label("Detected built installation (advanced)")); pinyon.addLayout(row)
         self.pinyon_backend=QComboBox(); self.pinyon_backend.addItems(["vulkan","d3d11"])
         self.pinyon_captures=QSpinBox(); self.pinyon_captures.setRange(3,9); self.pinyon_captures.setValue(3)
         self.pinyon_pixel=QSpinBox(); self.pinyon_pixel.setRange(0,255); self.pinyon_pixel.setValue(0)
@@ -924,14 +931,29 @@ class Studio(QMainWindow):
 
     def detect_pinyon(self):
         from runtime.pinyon import discover, detection_details
-        roots=discover(self.pinyon_root.text().strip() or None)
+        selected=self.pinyon_launcher.text().strip() or self.pinyon_root.text().strip() or None
+        roots=discover(selected)
         if len(roots)==1:
             self.pinyon_root.setText(roots[0]); self.pinyon_result.setPlainText("Detected prepared Pinyon Shift 0.9.5.")
         elif roots:
             self.pinyon_result.setPlainText("Multiple installations detected; Browse to choose:\n"+"\n".join(roots))
         else:
-            details=detection_details(self.pinyon_root.text().strip() or None)
+            details=detection_details(selected)
             self.pinyon_result.setPlainText("No prepared Pinyon 0.9.5 install found. Browse to its built source folder."+("\n\n"+details if details else ""))
+
+    def pick_pinyon_launcher(self):
+        p=QFileDialog.getOpenFileName(self,"Choose Pinyon launcher or game EXE","","Executables (*.exe)")[0]
+        if p:
+            self.pinyon_launcher.setText(p)
+            self.detect_pinyon()
+
+    def pick_pinyon_source(self):
+        p=QFileDialog.getExistingDirectory(self,"Choose matching Pinyon source folder",self.pinyon_source.text())
+        if p: self.pinyon_source.setText(p)
+
+    def pick_pinyon_zip(self):
+        p=QFileDialog.getOpenFileName(self,"Choose matching Pinyon source ZIP","","ZIP archives (*.zip)")[0]
+        if p: self.pinyon_source.setText(p)
 
     def pick_pinyon(self):
         p=QFileDialog.getExistingDirectory(self,"Choose Pinyon installation",self.pinyon_root.text())
@@ -941,9 +963,15 @@ class Studio(QMainWindow):
 
     def run_pinyon(self,optimize):
         if self.mode or os.name!="nt": return
-        from runtime.pinyon import installation_issues
+        from runtime.pinyon import installation_issues, resolve_install
         try:
-            root=Path(self.pinyon_root.text()).resolve()
+            launcher=self.pinyon_launcher.text().strip()
+            source=self.pinyon_source.text().strip()
+            root=resolve_install(launcher,self.pinyon_root.text().strip() or None) if launcher else Path(self.pinyon_root.text()).resolve()
+            if optimize and not source:
+                self.pick_pinyon_source()
+                source=self.pinyon_source.text().strip()
+                if not source: raise ValueError("Select matching Pinyon source folder or ZIP before optimizing")
             issues=installation_issues(root)
             if issues: raise ValueError("Pinyon preflight:\n"+"\n".join(issues))
             message="Run Pinyon's trusted native render-test scripts using a private snapshot of the save. Close the game first. Native tests may update ordinary installation caches."
@@ -961,6 +989,8 @@ class Studio(QMainWindow):
             cfg={"root":str(root),"backend":self.pinyon_backend.currentText(),"optimize":optimize,
                  "captures":self.pinyon_captures.value(),"pixel_tolerance":self.pinyon_pixel.value(),
                  "max_changed_fraction":self.pinyon_changed.value()/10000}
+            if launcher: cfg["launcher"]=launcher
+            if optimize: cfg["source"]=source
             config.write_text(json.dumps(cfg),encoding="utf-8")
             self.pinyon_result.setPlainText("Native experiment: "+str(folder))
             self.launch("Pinyon",["--runtime-pinyon",str(config),"--report",str(report)])

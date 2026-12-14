@@ -2,7 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from runtime.pinyon import prepared,discover,detection_details,metadata,BUILD,ROUTE,RUNNER,EXE,private_copy,LAUNCHER,bundled_runner
+from runtime.pinyon import prepared,discover,detection_details,metadata,BUILD,ROUTE,RUNNER,EXE,private_copy,LAUNCHER,bundled_runner,resolve_install,stage_matching_source
 from benchmarking.application import fingerprint
 
 class PinyonTests(unittest.TestCase):
@@ -32,6 +32,25 @@ class PinyonTests(unittest.TestCase):
             (root/"config/release.json").write_text(json.dumps({"version":"0.1.1","repository":"https://github.com/arcanite24/pinyon-shift"}))
             self.assertEqual(discover(local_appdata=td),[])
             self.assertIn("Release metadata version 0.1.1",detection_details(local_appdata=td))
+    def test_launcher_and_source_are_separate(self):
+        import zipfile
+        with tempfile.TemporaryDirectory() as td:
+            base=Path(td)
+            root=base/"PinyonShift"/"source"/"0.1.1"; self.fixture(root)
+            launcher=base/"PinyonShiftLauncher.exe"; launcher.write_bytes(b"fixture")
+            self.assertEqual(resolve_install(launcher,local_appdata=td),root.resolve())
+            (root/"tools/build-preview.ps1").unlink()
+            self.assertTrue(prepared(root))
+            for name in ("CMakeLists.txt","CMakePresets.json","src/main.cpp"):
+                p=root/name; p.parent.mkdir(parents=True,exist_ok=True); p.write_text(name)
+            for name in ("include","cmake"): (root/name).mkdir()
+            archive=base/"source.zip"
+            with zipfile.ZipFile(archive,"w") as z:
+                for name in ("config/release.json","CMakeLists.txt","CMakePresets.json","src/main.cpp"):
+                    z.write(root/name,"pinyon-shift/"+name)
+            self.assertEqual(stage_matching_source(archive,root)["matched_host_files"],3)
+            (root/"src/main.cpp").write_text("different")
+            with self.assertRaises(ValueError): stage_matching_source(archive,root)
     def test_private_copy_excludes_build_and_does_not_link(self):
         with tempfile.TemporaryDirectory() as td:
             from unittest.mock import patch

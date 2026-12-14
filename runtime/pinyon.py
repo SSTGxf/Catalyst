@@ -8,6 +8,8 @@ import stat
 import subprocess
 import statistics
 import sys
+import zipfile
+import hashlib
 from benchmarking.application import fingerprint
 from benchmarking.metrics import compare
 
@@ -37,7 +39,7 @@ def installation_issues(root):
     except (OSError,ValueError,TypeError):
         problems.append("Missing or invalid config/release.json")
     for file in (LAUNCHER,ROUTE,BUILD/EXE,BUILD/"pinyon_shift_build.json",
-                 Path(".local/game/base/default.xex"),Path("tools/build-preview.ps1")):
+                 Path(".local/game/base/default.xex")):
         if not (root/file).is_file(): problems.append("Missing "+file.as_posix())
     return problems
 
@@ -83,6 +85,83 @@ def detection_details(selected=None,local_appdata=None):
             issues=installation_issues(p)
             if issues: rows.append(str(p)+":\n  "+"\n  ".join(issues))
     return "\n\n".join(rows[:12])
+
+def resolve_install(launcher,preferred=None,local_appdata=None):
+    """Use the selected launcher to locate its built installation, not compile it."""
+    selected=Path(launcher).resolve()
+    if not selected.is_file() or selected.suffix.lower()!=".exe":
+        raise ValueError("Select the Pinyon launcher EXE or built pinyon_shift.exe")
+    roots=discover(selected,local_appdata)
+    if preferred:
+        p=Path(preferred).resolve()
+        if str(p) not in roots: raise ValueError("Selected installation is not a detected prepared build")
+        return p
+    if len(roots)!=1:
+        raise ValueError("Select a prepared installation: "+("; ".join(roots) if roots else detection_details(selected,local_appdata) or "No built game found; complete launcher setup"))
+    return Path(roots[0])
+
+def stage_matching_source(source,installed,destination=None):
+    """Check exact host source identity, then optionally stage it in a private build.
+
+    Never extract arbitrary archive paths, run user scripts, or overwrite the live
+    installation. The installed toolchain and non-host build inputs remain fixed.
+    """
+    source=Path(source).resolve()
+    installed=Path(installed).resolve()
+    archive=None
+    try:
+        if source.is_dir():
+            def load(name):
+                path=source/name
+                if not path.resolve().is_relative_to(source) or not path.is_file() or path.is_symlink():
+                    raise ValueError("Missing source file: "+name)
+                if path.stat().st_size>64*1024*1024: raise ValueError("Source file too large: "+name)
+                return path.read_bytes()
+        elif source.is_file() and source.suffix.lower()==".zip":
+            archive=zipfile.ZipFile(source)
+            infos=archive.infolist()
+            if len(infos)>100000: raise ValueError("Source ZIP has too many entries")
+            matches=[i.filename for i in infos if i.filename=="config/release.json" or i.filename.endswith("/config/release.json")]
+            if len(matches)!=1: raise ValueError("ZIP must contain exactly one Pinyon release root")
+            prefix=matches[0][:-len("config/release.json")]
+            index={}
+            for i in infos:
+                if i.filename.startswith(prefix):
+                    if i.filename in index: raise ValueError("Duplicate ZIP member")
+                    index[i.filename]=i
+            def load(name):
+                item=index.get(prefix+name)
+                if item is None or item.is_dir(): raise ValueError("Missing source ZIP member: "+name)
+                if item.file_size>64*1024*1024: raise ValueError("Source file too large: "+name)
+                return archive.read(item)
+        else: raise ValueError("Select a Pinyon source folder or ZIP")
+        release=json.loads(load("config/release.json").decode("utf-8-sig"))
+        if not isinstance(release,dict) or release.get("version")!=VERSION or release.get("repository")!="https://github.com/arcanite24/pinyon-shift":
+            raise ValueError("Source must match Pinyon Shift 0.9.5; use its release ZIP, not a different main revision")
+        names=["CMakeLists.txt","CMakePresets.json"]
+        for directory in ("src","include","cmake"):
+            base=installed/directory
+            if not base.is_dir(): raise ValueError("Installed host source missing: "+directory)
+            for path in sorted(base.rglob("*")):
+                st=check_regular(path)
+                if stat.S_ISREG(st.st_mode): names.append(path.relative_to(installed).as_posix())
+        if len(names)<3: raise ValueError("No installed host source files")
+        digest=hashlib.sha256()
+        for name in names:
+            data=load(name)
+            if hashlib.sha256(data).hexdigest()!=fingerprint(installed/name):
+                raise ValueError("Source differs from installed baseline: "+name+"; select matching release source")
+            digest.update(name.encode("utf-8")+b"\0"+hashlib.sha256(data).digest())
+            if destination is not None:
+                target=Path(destination)/name
+                if not target.resolve().is_relative_to(Path(destination).resolve()):
+                    raise ValueError("Unsafe private source path")
+                target.write_bytes(data)
+        return {"path":str(source),"matched_host_files":len(names),"host_source_sha256":digest.hexdigest()}
+    except zipfile.BadZipFile as exc:
+        raise ValueError("Invalid source ZIP") from exc
+    finally:
+        if archive: archive.close()
 
 def tool_python(root):
     data=json.loads(read_json(root/"config/release-toolchain.json"))["python"]
@@ -208,9 +287,9 @@ def parity(a,b,case):
 
 def run(config,output):
     if os.name!="nt": raise RuntimeError("Native Pinyon adapter requires Windows")
-    if not isinstance(config,dict) or set(config)-{"root","state","backend","optimize","captures","pixel_tolerance","max_changed_fraction","timeout"}:
+    if not isinstance(config,dict) or set(config)-{"root","launcher","source","state","backend","optimize","captures","pixel_tolerance","max_changed_fraction","timeout"}:
         raise ValueError("Invalid Pinyon plan")
-    root=Path(config["root"]).resolve()
+    root=resolve_install(config["launcher"],config.get("root")) if config.get("launcher") else Path(config["root"]).resolve()
     if not prepared(root): raise ValueError("Select the prepared Pinyon 0.9.5 installation, not the unbuilt source ZIP")
     state=Path(config.get("state",root/".local/preview")).resolve()
     if not (state/"config").is_dir() or not list((state/"user").glob("**/ForzaProfile/ForzaProfile")):
@@ -228,6 +307,11 @@ def run(config,output):
     case=configure([{"name":"native","kind":"image","output":"frame.png","command":["native","{validation_dir}"],
               "pixel_tolerance":config.get("pixel_tolerance",0),"max_changed_fraction":config.get("max_changed_fraction",0)}],lambda _:None)[0]
     original=metadata(root)
+    source_info=None
+    if optimize:
+        if not config.get("source"): raise ValueError("Select matching Pinyon source folder or ZIP for optimization")
+        if not (root/"tools/build-preview.ps1").is_file(): raise ValueError("Installed build script missing; complete Pinyon setup")
+        source_info=stage_matching_source(config["source"],root)
     root_out=Path(output).resolve()
     if root_out.is_relative_to(root) or root_out.is_relative_to(state):
         raise ValueError("Keep Catalyst output outside Pinyon installation and live save")
@@ -238,7 +322,7 @@ def run(config,output):
     baseline_hash=fingerprint(root/BUILD/EXE)
     route_hash=fingerprint(root/ROUTE)
     result={"mode":"pinyon_native","status":"baseline_only","version":VERSION,"backend":backend,
-            "root":str(root),"baseline_build":original,"scenario_sha256":route_hash,"baseline":[],"candidate":[],
+            "root":str(root),"launcher":config.get("launcher"),"selected_source":source_info,"baseline_build":original,"scenario_sha256":route_hash,"baseline":[],"candidate":[],
             "limitations":["Native scripted route, not arbitrary desktop replay.",
                            "Whole-run native frame metrics include loading; not display FPS.",
                            "Sampled visual and pose agreement does not prove whole-game equivalence.",
@@ -269,6 +353,8 @@ def run(config,output):
     if shutil.disk_usage(root_out).free<tree_size(root,("out",".local/preview",".local/render-seeds",".local/native-renderer"))+20*1024**3:
         raise RuntimeError("Insufficient disk space for private source copy and rebuild (20 GiB build reserve)")
     private_copy(root,candidate,("out",".local/preview",".local/render-seeds",".local/native-renderer"))
+    staged=stage_matching_source(config["source"],root,candidate)
+    if staged!=source_info: raise RuntimeError("Selected source changed during the experiment")
     old=original.get("cpu_baseline")
     profile="sse4.1" if old=="fma" else "auto"
     ps=Path(os.environ.get("SystemRoot","C:/Windows"))/"System32/WindowsPowerShell/v1.0/powershell.exe"
