@@ -78,7 +78,7 @@ class ParameterSpace:
         count=0
         for path,source in sources.items():
             for edit in generate_edits(path,source,manifest["rules"]):
-                if edit.rule.startswith(("glsl_lds_padding_","python_auto_range_sum_")) and edit.rule not in manifest["domains"].get(site_key(edit),[]):
+                if edit.rule.startswith(("glsl_lds_padding_","python_auto_")) and edit.rule not in manifest["domains"].get(site_key(edit),[]):
                     continue
                 count+=1
                 if count>MAX_EDITS:

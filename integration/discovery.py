@@ -190,7 +190,7 @@ def discover(repo,baseline="HEAD",benchmark=None,build_system=None,compiler_cach
     for path,source in scanned.items():
         if PurePosixPath(path).suffix.lower() not in LANGUAGES:
             continue
-        for edit in generate_edits(path,source,[r for r in RULES if r not in ("glsl_lds_padding","python_auto_range_sum")]):
+        for edit in generate_edits(path,source,[r for r in RULES if r!="glsl_lds_padding" and not r.startswith("python_auto_")]):
             if len(marked)>=1024:
                 truncated=True
                 break
@@ -259,7 +259,7 @@ def discover(repo,baseline="HEAD",benchmark=None,build_system=None,compiler_cach
                 break
             if PurePosixPath(path).suffix.lower()!=".py":
                 continue
-            for edit in generate_edits(path,source,["python_auto_range_sum"]):
+            for edit in generate_edits(path,source,[r for r in RULES if r.startswith("python_auto_")]):
                 if len(automatic)+len(marked)>=1024:
                     truncated=True
                     break

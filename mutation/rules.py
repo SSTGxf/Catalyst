@@ -22,7 +22,7 @@ class Edit:
     stop: int
     replacement_lines: tuple
 
-RULES = ("cpp_unroll", "python_range_sum", "glsl_define", "cpp_define", "hlsl_define", "cpp_constexpr", "python_int", "glsl_lds_padding", "python_auto_range_sum")
+RULES = ("cpp_unroll", "python_range_sum", "glsl_define", "cpp_define", "hlsl_define", "cpp_constexpr", "python_int", "glsl_lds_padding", "python_auto_range_sum", "python_auto_copy_len", "python_auto_invariant", "cpp_simd_hint")
 CPP = {".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".hh"}
 
 def _python_comments(text):
@@ -56,6 +56,9 @@ def generate_edits(path, original, rules):
     if suffix==".py" and "python_auto_range_sum" in rules:
         from .automatic import range_sum_sites
         yield from range_sum_sites(path,text,Edit)
+    if suffix==".py":
+        from .redundancy import sites
+        yield from sites(path,text,Edit,rules)
     # Only the recognized GEMM layout; do not alter dispatch geometry or
     # macro defaults overridden by compiler arguments. Padding is a hypothesis.
     if "glsl_lds_padding" in rules and suffix==".comp" and all(s in text for s in (
@@ -102,6 +105,14 @@ def generate_edits(path, original, rules):
                     for value in _integer_choices(mark[2], int(assignment[3])):
                         yield Edit(path, f"python_int_{assignment[1]}_{value}", i+1, i+1, i+2,
                                    (mark[1] + assignment[1] + assignment[2] + str(value) + assignment[4],))
+        if "cpp_simd_hint" in rules and suffix in CPP:
+            marker=re.fullmatch(r"([ \t]*)// catalyst:simd[ \t]*",line.rstrip("\r\n"))
+            if marker and re.match(r"\s*for\s*\(",lines[i+1]):
+                indent=marker[1]
+                for width in (2,4,8,16):
+                    block=["#if defined(__clang__)",f"#pragma clang loop vectorize_width({width})","#endif"]
+                    yield Edit(path,f"cpp_simd_hint_{width}",i+1,i+1,i+1,
+                               ("".join(indent+s+ending for s in block),))
         if "cpp_unroll" in rules and suffix in CPP:
             match = re.fullmatch(r"([ \t]*)// catalyst:unroll[ \t]*", line.rstrip("\r\n"))
             if match and re.match(r"\s*for\s*\(", lines[i+1]):
