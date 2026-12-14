@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(catalyst_mobile LANGUAGES CXX)
+add_library(catalyst_mobile SHARED native.cpp)
+target_compile_features(catalyst_mobile PRIVATE cxx_std_17)
+target_link_libraries(catalyst_mobile PRIVATE vulkan log)
