@@ -2,7 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from runtime.pinyon import prepared,discover,metadata,BUILD,ROUTE,RUNNER,EXE,private_copy
+from runtime.pinyon import prepared,discover,detection_details,metadata,BUILD,ROUTE,RUNNER,EXE,private_copy
 from benchmarking.application import fingerprint
 
 class PinyonTests(unittest.TestCase):
@@ -20,6 +20,13 @@ class PinyonTests(unittest.TestCase):
             metadata(root)
             (root/BUILD/EXE).write_bytes(b"changed")
             with self.assertRaises(ValueError): metadata(root)
+    def test_legacy_folder_label_uses_real_metadata(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)/"PinyonShift"/"source"/"0.1.1"; self.fixture(root)
+            self.assertEqual(discover(local_appdata=td),[str(root.resolve())])
+            (root/"config/release.json").write_text(json.dumps({"version":"0.1.1","repository":"https://github.com/arcanite24/pinyon-shift"}))
+            self.assertEqual(discover(local_appdata=td),[])
+            self.assertIn("Release metadata version 0.1.1",detection_details(local_appdata=td))
     def test_private_copy_excludes_build_and_does_not_link(self):
         with tempfile.TemporaryDirectory() as td:
             from unittest.mock import patch

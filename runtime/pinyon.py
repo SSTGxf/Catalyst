@@ -19,21 +19,43 @@ EXE="pinyon_shift.exe"
 def read_json(p):
     return Path(p).read_text(encoding="utf-8-sig")
 
-def prepared(root):
+def installation_issues(root):
     root=Path(root).resolve()
+    problems=[]
     try:
         release=json.loads(read_json(root/"config/release.json"))
-        if release.get("version")!=VERSION or release.get("repository")!="https://github.com/arcanite24/pinyon-shift": return False
-        return all((root/p).is_file() for p in (RUNNER,ROUTE,BUILD/EXE,BUILD/"pinyon_shift_build.json",
-                    Path(".local/game/base/default.xex"),Path("tools/build-preview.ps1")))
-    except (OSError,ValueError,TypeError): return False
+        if not isinstance(release,dict): raise ValueError("Release metadata is not an object")
+        if release.get("version")!=VERSION:
+            problems.append("Release metadata version "+str(release.get("version"))+"; expected "+VERSION)
+        if release.get("repository")!="https://github.com/arcanite24/pinyon-shift":
+            problems.append("Unsupported repository in release metadata")
+    except (OSError,ValueError,TypeError):
+        problems.append("Missing or invalid config/release.json")
+    for file in (RUNNER,ROUTE,BUILD/EXE,BUILD/"pinyon_shift_build.json",
+                 Path(".local/game/base/default.xex"),Path("tools/build-preview.ps1")):
+        if not (root/file).is_file(): problems.append("Missing "+file.as_posix())
+    return problems
 
-def discover(selected=None,local_appdata=None):
+def prepared(root):
+    return not installation_issues(root)
+
+def candidate_roots(selected=None,local_appdata=None):
     roots=[]
+    def add(root):
+        roots.extend([root,root/"source"/VERSION])
+        source=root/"source"
+        try:
+            # Launcher directory labels can differ from config/release.json.
+            roots.extend(sorted((p for p in source.iterdir() if p.is_dir()),key=lambda p:p.name)[:64])
+        except OSError: pass
     if selected:
         p=Path(selected).expanduser().resolve()
         if p.is_file(): p=p.parent
-        roots.extend([p,*list(p.parents)[:5],p/"data",p/"source"/VERSION,p/"data"/"source"/VERSION])
+        for root in [p,*list(p.parents)[:5]]: roots.append(root)
+        add(p)
+        add(p/"data")
+        if p.name.casefold()=="source":
+            add(p.parent)
     app=local_appdata if local_appdata is not None else os.environ.get("LOCALAPPDATA")
     if app:
         d=Path(app)/"PinyonShift"
@@ -41,15 +63,21 @@ def discover(selected=None,local_appdata=None):
         try:
             if pref.stat().st_size<4096:
                 choice=Path(pref.read_text(encoding="utf-8-sig").strip())
-                if choice.is_absolute(): roots.extend([choice,choice/"source"/VERSION])
+                if choice.is_absolute(): add(choice)
         except OSError: pass
-        roots.extend([d,d/"source"/VERSION])
-    found=[]
-    for p in roots:
-        if prepared(p):
-            s=str(p.resolve())
-            if s not in found: found.append(s)
-    return found
+        add(d)
+    return list(dict.fromkeys(p.resolve() for p in roots))
+
+def discover(selected=None,local_appdata=None):
+    return [str(p) for p in candidate_roots(selected,local_appdata) if prepared(p)]
+
+def detection_details(selected=None,local_appdata=None):
+    rows=[]
+    for p in candidate_roots(selected,local_appdata):
+        if (p/"config/release.json").is_file() or (p/BUILD/EXE).is_file() or (p/"tools/setup-preview.ps1").is_file():
+            issues=installation_issues(p)
+            if issues: rows.append(str(p)+":\n  "+"\n  ".join(issues))
+    return "\n\n".join(rows[:12])
 
 def tool_python(root):
     data=json.loads(read_json(root/"config/release-toolchain.json"))["python"]

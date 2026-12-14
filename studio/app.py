@@ -923,13 +923,15 @@ class Studio(QMainWindow):
         except (OSError,ValueError) as exc: self.car_result.setPlainText(str(exc))
 
     def detect_pinyon(self):
-        from runtime.pinyon import discover
+        from runtime.pinyon import discover, detection_details
         roots=discover(self.pinyon_root.text().strip() or None)
         if len(roots)==1:
             self.pinyon_root.setText(roots[0]); self.pinyon_result.setPlainText("Detected prepared Pinyon Shift 0.9.5.")
         elif roots:
             self.pinyon_result.setPlainText("Multiple installations detected; Browse to choose:\n"+"\n".join(roots))
-        else: self.pinyon_result.setPlainText("No prepared Pinyon 0.9.5 install found. Browse to the launcher folder or its built source folder.")
+        else:
+            details=detection_details(self.pinyon_root.text().strip() or None)
+            self.pinyon_result.setPlainText("No prepared Pinyon 0.9.5 install found. Browse to its built source folder."+("\n\n"+details if details else ""))
 
     def pick_pinyon(self):
         p=QFileDialog.getExistingDirectory(self,"Choose Pinyon installation",self.pinyon_root.text())
@@ -939,10 +941,11 @@ class Studio(QMainWindow):
 
     def run_pinyon(self,optimize):
         if self.mode or os.name!="nt": return
-        from runtime.pinyon import prepared
+        from runtime.pinyon import installation_issues
         try:
             root=Path(self.pinyon_root.text()).resolve()
-            if not prepared(root): raise ValueError("Choose prepared Pinyon 0.9.5 with a built executable.")
+            issues=installation_issues(root)
+            if issues: raise ValueError("Pinyon preflight:\n"+"\n".join(issues))
             message="Run Pinyon's trusted native render-test scripts using a private snapshot of the save. Close the game first. Native tests may update ordinary installation caches."
             if optimize: message+="\n\nA private copy and compiler-profile rebuild can require substantial disk space. No original executable will be replaced. Continue?"
             else: message+=" Continue?"
