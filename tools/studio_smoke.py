@@ -34,6 +34,23 @@ with tempfile.TemporaryDirectory() as td:
         app.processEvents()
         assert w.stack.currentWidget() is w.pages[name], name
     w.nav['Dashboard'].click()
+    from studio.app import NAV_GROUPS
+    assert sorted(n for _, names in NAV_GROUPS for n in names)==sorted(NAV_ITEMS)
+    assert not w.dashboard_details.isVisible()
+    w.details_toggle.click()
+    app.processEvents()
+    assert w.dashboard_details.isVisible()
+    w.details_toggle.click()
+    app.processEvents()
+    assert not w.dashboard_details.isVisible()
+    w.resize(960,600)
+    for name,button in w.dashboard_actions.items():
+        w.navigate("Dashboard")
+        button.click()
+        app.processEvents()
+        assert w.stack.currentWidget() is w.pages[name], name
+        assert sum(b.isChecked() for b in w.nav.values())==1
+    w.navigate("Dashboard")
     assert not w.windowIcon().isNull()
     assert w.strategy.count()==4
     assert not w.stop_button.isEnabled()

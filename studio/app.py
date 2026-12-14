@@ -60,11 +60,15 @@ QFrame#panel { background:#141518; border:1px solid #414249; border-radius:6px; 
 QFrame#sidebar { background:#111215; border-right:1px solid #383940; }
 QLabel { background:transparent; }
 QLabel#muted { color:#a1a1aa; } QLabel#title { font-size:27px; font-weight:700; }
-QLabel#section { font-size:16px; font-weight:650; } QLabel#metric { font-size:18px; font-weight:700; }
+QLabel#section { font-size:15px; font-weight:650; } QLabel#metric { font-size:17px; font-weight:700; }
+QLabel#navgroup { color:#a1a1aa; font-size:11px; font-weight:700; padding:8px 10px 2px; }
+QLabel#cardcaption { color:#a1a1aa; font-size:12px; }
 QPushButton { background:#191a1e; border:1px solid #45464c; border-radius:5px; padding:8px 12px; text-align:left; }
 QPushButton:hover { border-color:#ff6b22; } QPushButton:disabled { color:#666; }
 QPushButton#primary { background:#db4f0a; border:1px solid #ff8b48; font-weight:700; text-align:center; }
-QPushButton#nav { border:0; background:transparent; padding:9px 14px; }
+QPushButton#nav { border:1px solid transparent; background:transparent; padding:6px 10px; }
+QPushButton#nav:hover { background:#24252a; border-color:#414249; }
+QPushButton:focus { border-color:#ff8b48; }
 QPushButton#nav:checked, QPushButton#project:checked { background:#572b18; border:1px solid #ff6b22; }
 QComboBox,QLineEdit,QPlainTextEdit { background:#0d0e11; border:1px solid #414249; border-radius:4px; padding:5px; }
 QPlainTextEdit { font-family:Consolas,monospace; font-size:12px; }
@@ -74,9 +78,34 @@ QTableWidget::item:selected { background:#69351e; color:white; }
 QProgressBar { background:#303137; border:0; border-radius:3px; text-align:right; color:white; }
 QProgressBar::chunk { background:#31cd61; border-radius:3px; }
 QScrollArea { border:0; }
+QScrollBar:vertical { background:#111215; width:10px; margin:0; }
+QScrollBar::handle:vertical { background:#45464c; min-height:24px; border-radius:4px; }
+QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical { height:0; }
 """
 NAV_ITEMS = ("Dashboard","Projects","Benchmarks","Runtime","Pinyon","Discovery","Optimizer","Live Monitor","Validation","Patch Review","Experiment Log","Hardware","Settings")
 NAV_ICONS = ("⌂","▱","◷","▶","P","⌕","⚒","⌁","✓","〈/〉","▤","▣","⚙")
+NAV_GROUPS = (
+    ("WORKSPACE", ("Dashboard", "Projects")),
+    ("OPTIMIZE", ("Discovery", "Optimizer")),
+    ("BENCHMARK", ("Benchmarks", "Runtime", "Pinyon")),
+    ("RESULTS", ("Live Monitor", "Validation", "Patch Review", "Experiment Log")),
+    ("SYSTEM", ("Hardware", "Settings")),
+)
+NAV_HINTS = {
+    "Dashboard": "Overview and native benchmark results",
+    "Projects": "Import and configure a project",
+    "Discovery": "Scan committed source for opportunities",
+    "Optimizer": "Configure and run a project optimization",
+    "Benchmarks": "Compare finite executable workloads",
+    "Runtime": "Record and compare game replays",
+    "Pinyon": "Run native Pinyon benchmarks and compiler tuning",
+    "Live Monitor": "Engine output and active experiment progress",
+    "Validation": "Inspect correctness and visual parity",
+    "Patch Review": "Review and export verified patches",
+    "Experiment Log": "Inspect previous project runs",
+    "Hardware": "CPU, memory and adapter information",
+    "Settings": "Toolchain and storage settings",
+}
 
 def catalyst_icon():
     pix = QPixmap(64,64)
@@ -124,7 +153,9 @@ def fill(t, rows):
     t.setRowCount(len(rows))
     for i, row in enumerate(rows):
         for j, value in enumerate(row):
-            t.setItem(i, j, QTableWidgetItem(str(value)))
+            item = QTableWidgetItem(str(value))
+            item.setToolTip(str(value))
+            t.setItem(i, j, item)
 
 def fmt(value, suffix=""):
     return "—" if value is None else f"{value:.2f}{suffix}"
@@ -298,32 +329,55 @@ class Studio(QMainWindow):
         brandbox.addWidget(label("Optimization Engine for High-Performance Computing","muted"))
         top.addLayout(brandbox)
         top.addStretch()
-        top.addWidget(label("v0.9.8  •  native experiment dashboard","muted"))
+        top.addWidget(label("v0.9.8  •  Studio","muted"))
         top.setContentsMargins(12,4,12,4)
         outer.addLayout(top)
         body = QHBoxLayout()
         outer.addLayout(body,1)
         side = QFrame()
         side.setObjectName("sidebar")
-        side.setFixedWidth(205)
+        side.setFixedWidth(220)
         sidebar = QVBoxLayout(side)
-        self.nav = {}
-        for name,icon in zip(NAV_ITEMS,NAV_ICONS):
-            b = QPushButton(icon+"   "+name)
-            b.setObjectName("nav")
-            b.setCheckable(True)
-            b.clicked.connect(lambda checked=False,n=name:self.navigate(n))
-            sidebar.addWidget(b)
-            self.nav[name] = b
-        self.nav["Dashboard"].setChecked(True)
-        sidebar.addStretch()
-        sidebar.addWidget(label("Workspace","muted"))
+        sidebar.setContentsMargins(8,8,8,8)
+        sidebar.setSpacing(6)
+        sidebar.addWidget(label("ACTIVE PROJECT","navgroup"))
         self.combo = QComboBox()
+        self.combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.combo.setMinimumContentsLength(12)
         self.combo.currentIndexChanged.connect(self.select_project)
         sidebar.addWidget(self.combo)
+        nav_scroll = QScrollArea()
+        nav_scroll.setWidgetResizable(True)
+        nav_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        nav_content = QWidget()
+        nav_scroll.setWidget(nav_content)
+        nav_layout = QVBoxLayout(nav_content)
+        nav_layout.setContentsMargins(0,0,0,0)
+        nav_layout.setSpacing(2)
+        self.nav = {}
+        icons = dict(zip(NAV_ITEMS,NAV_ICONS))
+        for group, names in NAV_GROUPS:
+            nav_layout.addWidget(label(group,"navgroup"))
+            for name in names:
+                b = QPushButton(icons[name]+"   "+name)
+                b.setObjectName("nav")
+                b.setAccessibleName(name)
+                b.setToolTip(NAV_HINTS[name])
+                b.setCheckable(True)
+                b.clicked.connect(lambda checked=False,n=name:self.navigate(n))
+                nav_layout.addWidget(b)
+                self.nav[name] = b
+        self.nav["Dashboard"].setChecked(True)
+        nav_layout.addStretch()
+        sidebar.addWidget(nav_scroll,1)
+        self.nav_scroll = nav_scroll
+        sidebar.addWidget(label("ENGINE STATUS","navgroup"))
         self.status = label("● Engine ready")
         self.status.setWordWrap(True)
         sidebar.addWidget(self.status)
+        monitor = QPushButton("Open live monitor")
+        monitor.clicked.connect(lambda:self.navigate("Live Monitor"))
+        sidebar.addWidget(monitor)
         body.addWidget(side)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -338,19 +392,33 @@ class Studio(QMainWindow):
         head = QHBoxLayout()
         h = QVBoxLayout()
         h.addWidget(label("Dashboard","title"))
-        h.addWidget(label("Project overview, performance, and optimization status","muted"))
+        subtitle=label("Measured results and shortcuts to your next task.","muted")
+        subtitle.setWordWrap(True)
+        h.addWidget(subtitle)
         head.addLayout(h)
         head.addStretch()
-        self.start = QPushButton("▷  Start Optimization")
+        self.start = QPushButton("Start project optimization")
         self.start.setObjectName("primary")
         self.start.clicked.connect(lambda:self.optimize())
         head.addWidget(self.start)
         main.addLayout(head)
-        self.cards = QHBoxLayout()
-        main.addLayout(self.cards)
+        quick = QGridLayout()
+        self.dashboard_actions = {}
+        for i,(caption,name) in enumerate((
+                ("Import / manage projects","Projects"),("Configure optimization","Optimizer"),
+                ("Application benchmarks","Benchmarks"),("Native Pinyon benchmark","Pinyon"),
+                ("Live progress","Live Monitor"),("Previous project runs","Experiment Log"))):
+            button = QPushButton(caption)
+            button.setToolTip(NAV_HINTS[name])
+            button.clicked.connect(lambda checked=False,n=name:self.navigate(n))
+            quick.addWidget(button,i//3,i%3)
+            self.dashboard_actions[name] = button
+        main.addLayout(quick)
         self.native_panel, nl=panel("P  Native experiments · Pinyon")
         native_controls=QHBoxLayout()
         self.native_picker=QComboBox()
+        self.native_picker.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.native_picker.setMinimumContentsLength(12)
         self.native_picker.currentIndexChanged.connect(self.render_native)
         native_controls.addWidget(self.native_picker,1)
         native_import=QPushButton("Import report")
@@ -376,21 +444,40 @@ class Studio(QMainWindow):
         grid = QGridLayout()
         grid.setColumnStretch(0, 3)
         grid.setColumnStretch(1, 2)
-        main.addLayout(grid, 3)
-        performance, pl = panel("⌁  Project optimization · Performance Overview")
-        self.plot = Plot()
-        self.plot.setMinimumHeight(110)
-        pl.addWidget(self.plot,1)
-        metrics = QHBoxLayout()
+        performance, pl = panel("Project optimization results")
+        self.dashboard_project = label("No project selected","muted")
+        self.dashboard_project.setWordWrap(True)
+        pl.addWidget(self.dashboard_project)
+        metrics = QGridLayout()
         self.metrics = {}
-        for title in ("Performance Gain","Best Time","Experiments","Validation","Status"):
-            card, layout = panel(title)
+        for i,title in enumerate(("Performance Gain","Best Time","Experiments","Validation","Status")):
+            card = QFrame()
+            card.setObjectName("panel")
+            layout = QVBoxLayout(card)
+            layout.setContentsMargins(10,8,10,8)
+            layout.addWidget(label(title,"cardcaption"))
             value = label("—","metric")
+            value.setWordWrap(True)
             layout.addWidget(value)
             self.metrics[title] = value
-            metrics.addWidget(card)
+            metrics.addWidget(card,i//3,i%3,1,2 if i==4 else 1)
         pl.addLayout(metrics)
-        grid.addWidget(performance,0,0,2,1)
+        self.plot = Plot()
+        self.plot.setMinimumHeight(140)
+        pl.addWidget(self.plot,1)
+        main.addWidget(performance)
+        self.details_toggle = QPushButton("Show detailed diagnostics")
+        self.details_toggle.setCheckable(True)
+        main.addWidget(self.details_toggle)
+        self.dashboard_details = QWidget()
+        details_layout = QVBoxLayout(self.dashboard_details)
+        details_layout.setContentsMargins(0,0,0,0)
+        details_layout.addLayout(grid)
+        main.addWidget(self.dashboard_details)
+        self.dashboard_details.hide()
+        self.details_toggle.toggled.connect(self.dashboard_details.setVisible)
+        self.details_toggle.toggled.connect(lambda shown:self.details_toggle.setText(
+            "Hide detailed diagnostics" if shown else "Show detailed diagnostics"))
         self.hardware, hl = panel("▣  System Status")
         self.hw = {}
         for name in ("GPU","CPU","RAM","VRAM"):
@@ -415,7 +502,7 @@ class Studio(QMainWindow):
         discover_button = QPushButton("Scan committed project")
         discover_button.clicked.connect(self.discover)
         dl.addWidget(discover_button)
-        grid.addWidget(self.discovery_panel,1,1)
+        grid.addWidget(self.discovery_panel,0,0)
         lower = QHBoxLayout()
         self.tree_panel, tl = panel("⑂  Optimization Tree")
         self.tree = Tree()
@@ -437,13 +524,14 @@ class Studio(QMainWindow):
         self.intel.setAlignment(Qt.AlignmentFlag.AlignTop)
         il.addWidget(self.intel,1)
         lower.addWidget(self.intel_panel,2)
-        main.addLayout(lower, 2)
+        details_layout.addLayout(lower)
         self.history_panel, hsl = panel("♧  Experiment History")
         self.history = table(["#","Configuration","Change","Result (ms)","Δ vs. baseline","Validation","Status"])
         self.history.setMinimumHeight(85)
         self.history.cellClicked.connect(self.choose_candidate)
         hsl.addWidget(self.history)
-        main.addWidget(self.history_panel, 1)
+        details_layout.addWidget(self.history_panel)
+        main.addStretch()
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
         self.log.setMaximumBlockCount(3000)
@@ -612,12 +700,19 @@ class Studio(QMainWindow):
             layout.setContentsMargins(18,14,18,14)
             layout.setSpacing(12)
             layout.addWidget(label(name,"title"))
-            layout.addWidget(label(description,"muted"))
-            context=label("No project selected","muted")
-            self.context_labels[name]=context
-            layout.addWidget(context)
-            self.pages[name]=widget
-            self.stack.addWidget(widget)
+            description_label=label(description,"muted")
+            description_label.setWordWrap(True)
+            layout.addWidget(description_label)
+            if name in ("Projects","Discovery","Optimizer","Validation","Patch Review","Experiment Log"):
+                context=label("No project selected","muted")
+                context.setWordWrap(True)
+                self.context_labels[name]=context
+                layout.addWidget(context)
+            scroll=QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setWidget(widget)
+            self.pages[name]=scroll
+            self.stack.addWidget(scroll)
             return layout
         def action(layout,title,handler):
             b=QPushButton(title)
@@ -662,6 +757,7 @@ class Studio(QMainWindow):
         self.app_reproduce=QCheckBox("Independently repeat benchmark")
         benches.addWidget(self.app_reproduce)
         self.app_start=action(benches,"Run application benchmark",self.benchmark_application)
+        self.app_start.setObjectName("primary")
         self.app_result=QPlainTextEdit(); self.app_result.setReadOnly(True)
         benches.addWidget(self.app_result,1)
         self.app_history=table(["Baseline","Candidate","Baseline ms","Candidate ms","Speedup","Reproduced"])
@@ -689,7 +785,9 @@ class Studio(QMainWindow):
         form.addRow("Pixel channel tolerance (0–255)",self.car_pixel)
         form.addRow("Allowed changed pixels (basis points; 100 = 1%)",self.car_changed)
         runtime.addLayout(form)
-        runtime.addWidget(label("Windowed mode, same initial state and resolution. F12 aborts. Do not switch windows during replay.","muted"))
+        runtime_hint=label("Windowed mode, same initial state and resolution. F12 aborts. Do not switch windows during replay.","muted")
+        runtime_hint.setWordWrap(True)
+        runtime.addWidget(runtime_hint)
         row=QHBoxLayout()
         self.car_record=action(row,"Record new replay",self.record_runtime)
         self.car_compare=action(row,"Run baseline / comparison",self.compare_runtime)
@@ -719,10 +817,13 @@ class Studio(QMainWindow):
         pinyon.addLayout(form)
         self.pinyon_visual.currentIndexChanged.connect(lambda i: (self.pinyon_pixel.setEnabled(i==1),self.pinyon_changed.setEnabled(i==1)))
         self.pinyon_pixel.setEnabled(False); self.pinyon_changed.setEnabled(False)
-        pinyon.addWidget(label("First drive into free roam, save and close Pinyon. Baseline uses native captures; optimize makes a private compiler-profile build. Large disk space and existing Pinyon build tools required.","muted"))
+        pinyon_hint=label("First drive into free roam, save and close Pinyon. Baseline uses native captures; optimize makes a private compiler-profile build. Large disk space and existing Pinyon build tools required.","muted")
+        pinyon_hint.setWordWrap(True)
+        pinyon.addWidget(pinyon_hint)
         row=QHBoxLayout()
         self.pinyon_baseline=action(row,"Run native baseline",lambda:self.run_pinyon(False))
         self.pinyon_optimize=action(row,"Optimize compiler profile",lambda:self.run_pinyon(True))
+        self.pinyon_baseline.setObjectName("primary")
         pinyon.addLayout(row)
         self.pinyon_result=QPlainTextEdit(); self.pinyon_result.setReadOnly(True); pinyon.addWidget(self.pinyon_result,1)
         if os.name=="nt": self.detect_pinyon()
@@ -834,6 +935,7 @@ class Studio(QMainWindow):
 
     def refresh_page_context(self):
         p=self.project or {}
+        self.dashboard_project.setText("Project: "+p.get("name","No project selected"))
         for context in self.context_labels.values():
             context.setText("Workspace: "+p.get("name","No project selected"))
         fill(self.project_table,[(x["name"],(x.get("source_kind","git")+": "+x.get("source",x["repo"])),x.get("config",""),x.get("mutations","")) for x in self.projects])
@@ -844,6 +946,7 @@ class Studio(QMainWindow):
 
     def refresh_page_state(self):
         busy=bool(self.mode) or self.proc.state()!=QProcess.ProcessState.NotRunning
+        self.start.setEnabled(bool(self.project) and not busy)
         self.app_start.setEnabled(not busy)
         self.car_record.setEnabled(not busy and os.name=="nt")
         self.car_compare.setEnabled(not busy and os.name=="nt")
@@ -876,6 +979,7 @@ class Studio(QMainWindow):
     def navigate(self,name):
         self.stack.setCurrentWidget(self.pages[name])
         for n,b in self.nav.items(): b.setChecked(n==name)
+        self.nav_scroll.ensureWidgetVisible(self.nav[name],0,12)
         self.refresh_page_context()
         if name=="Hardware": self.refresh_inventory()
 
