@@ -190,7 +190,7 @@ def discover(repo,baseline="HEAD",benchmark=None,build_system=None,compiler_cach
     for path,source in scanned.items():
         if PurePosixPath(path).suffix.lower() not in LANGUAGES:
             continue
-        for edit in generate_edits(path,source,[r for r in RULES if r!="glsl_lds_padding"]):
+        for edit in generate_edits(path,source,[r for r in RULES if r not in ("glsl_lds_padding","python_auto_range_sum")]):
             if len(marked)>=1024:
                 truncated=True
                 break
@@ -253,6 +253,17 @@ def discover(repo,baseline="HEAD",benchmark=None,build_system=None,compiler_cach
     if compiler_cache and chosen=="cmake" and not (shutil.which("ccache") or shutil.which("sccache")):
         blockers.append("Requested compiler cache not installed; no launcher added")
     gpu=bool(config and config.get("profiling",{}).get("gpu",{}).get("objective"))
+    if not adapter:
+        for path,source in scanned.items():
+            if len(automatic)+len(marked)>=1024:
+                break
+            if PurePosixPath(path).suffix.lower()!=".py":
+                continue
+            for edit in generate_edits(path,source,["python_auto_range_sum"]):
+                if len(automatic)+len(marked)>=1024:
+                    truncated=True
+                    break
+                automatic.append({"path":path,"line":edit.line,"rule":edit.rule})
     approved=[m for m in marked if gpu or not m["rule"].startswith(("glsl_define_","hlsl_define_"))]+automatic
     if adapter: approved=automatic  # Only the fixed-variant sites exercised by this native benchmark.
     # Never let a file-level rule allowlist implicitly enable unrelated markers.
@@ -268,6 +279,8 @@ def discover(repo,baseline="HEAD",benchmark=None,build_system=None,compiler_cach
                   "max_candidates":min(12,len(approved) if len(domains)==1 else 12),"strategy":"adaptive",
                   "max_relative_mad":.1,"min_win_fraction":.8,"progressive_depth":True}
         manifest.update(expected_baseline=sha,adaptive_sampling=True,baseline_retries=1,measurement_retries=1,max_relative_mad=.05)
+        if len(domains)>1 and not adapter:
+            manifest["iterative_refinement"]=True
         if adapter:
             manifest.update(max_changes=1,max_candidates=len(automatic),strategy="exhaustive",progressive_depth=False)
         if profile:

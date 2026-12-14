@@ -49,6 +49,10 @@ def configure_search(manifest):
         raise ValueError("site_priorities must map marked sites to scores in [0,1]")
     if type(manifest.setdefault("progressive_depth",False)) is not bool:
         raise ValueError("progressive_depth must be boolean")
+    if type(manifest.setdefault("iterative_refinement",False)) is not bool:
+        raise ValueError("iterative_refinement must be boolean")
+    if manifest["iterative_refinement"] and strategy!="adaptive":
+        raise ValueError("iterative_refinement requires adaptive search")
     finalists=manifest.setdefault("finalists",0)
     if type(finalists) is not int or not 0<=finalists<=5:
         raise ValueError("finalists must be 0–5")
@@ -74,7 +78,7 @@ class ParameterSpace:
         count=0
         for path,source in sources.items():
             for edit in generate_edits(path,source,manifest["rules"]):
-                if edit.rule.startswith("glsl_lds_padding_") and edit.rule not in manifest["domains"].get(site_key(edit),[]):
+                if edit.rule.startswith(("glsl_lds_padding_","python_auto_range_sum_")) and edit.rule not in manifest["domains"].get(site_key(edit),[]):
                     continue
                 count+=1
                 if count>MAX_EDITS:
@@ -185,6 +189,9 @@ class Scheduler:
         self.prior_rewards={}
         self.prior_candidates={}
         self.confirmed_candidates={}
+        self.visited=set()
+        self.refinement_parents={}
+        self.refinement_count=0
 
     def next(self):
         if not self.pending or len(self.history)>=self.cfg["max_candidates"]:
@@ -225,7 +232,11 @@ class Scheduler:
         else:
             index=0
         candidate=self.pending.pop(index)
+        key=tuple(sorted(edit_key(e) for e in candidate.edits))
+        self.visited.add(key)
         event={"selection":reason,"priority":score,"remaining_pool":len(self.pending)}
+        if key in self.refinement_parents:
+            event["refinement_parent"]=self.refinement_parents[key]
         self.history.append(event)
         return candidate,event
 
@@ -250,6 +261,30 @@ class Scheduler:
             for key in keys:
                 self.prior_rewards[key]=max(reward/len(keys),self.prior_rewards.get(key,0))
 
+    def expand_confirmed(self,candidate,row):
+        """Extend a confirmed configuration by one reviewed compatible site."""
+        if not self.cfg["iterative_refinement"] or len(candidate.edits)>=self.space.depth:
+            return
+        known=self.visited|{tuple(sorted(edit_key(e) for e in c.edits)) for c in self.pending}
+        remaining=min(16,self.cfg["pool_size"]-len(self.pending),
+                      self.cfg["pool_size"]-self.refinement_count)
+        if remaining<=0: return
+        parent=row.get("id","confirmed")
+        options=[]
+        for group in self.space.groups:
+            for edit in group:
+                edits=tuple(sorted((*candidate.edits,edit),key=edit_key))
+                key=tuple(edit_key(e) for e in edits)
+                if key in known or not self.space.allowed(edits):
+                    continue
+                options.append((key,Candidate(edits)))
+        # Deterministic ordering favors reviewed profiled hotspots.
+        options.sort(key=lambda item:(-max(self.cfg["site_priorities"].get(site_key(e),0) for e in item[1].edits),item[0]))
+        for key,new in options[:remaining]:
+            self.pending.append(new)
+            self.refinement_parents[key]=parent
+            self.refinement_count+=1
+
     def observe(self,candidate,row):
         keys=[edit_key(e) for e in candidate.edits]
         if "changes" in row and "id" in row:
@@ -264,5 +299,6 @@ class Scheduler:
             if reward>0:
                 for key in keys:
                     self.rewards[key]=max(reward/len(keys),self.rewards.get(key,0))
+                self.expand_confirmed(candidate,row)
         elif len(keys)==1 and row["decision"] in ("validation_failed","gpu_correctness_failed","gpu_regression","secondary_objective_failed"):
             self.rejected.add(keys[0])

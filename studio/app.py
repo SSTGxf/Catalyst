@@ -293,7 +293,7 @@ class Studio(QMainWindow):
         brandbox.addWidget(label("Optimization Engine for High-Performance Computing","muted"))
         top.addLayout(brandbox)
         top.addStretch()
-        top.addWidget(label("v0.8.8  •  hardware evidence","muted"))
+        top.addWidget(label("v0.8.9  •  benchmarking & optimization","muted"))
         top.setContentsMargins(12,4,12,4)
         outer.addLayout(top)
         body = QHBoxLayout()
@@ -616,6 +616,9 @@ class Studio(QMainWindow):
             benches.addWidget(label(title)); benches.addWidget(field)
         self.app_samples=QSpinBox(); self.app_samples.setRange(3,31); self.app_samples.setValue(9); self.app_samples.setPrefix("Samples: ")
         benches.addWidget(self.app_samples)
+        self.app_warmups=QSpinBox(); self.app_warmups.setRange(0,8); self.app_warmups.setValue(2); self.app_warmups.setPrefix("Warmups: ")
+        self.app_timeout=QSpinBox(); self.app_timeout.setRange(1,3600); self.app_timeout.setValue(120); self.app_timeout.setPrefix("Timeout per run (s): ")
+        timing_row=QHBoxLayout(); timing_row.addWidget(self.app_warmups); timing_row.addWidget(self.app_timeout); benches.addLayout(timing_row)
         self.app_telemetry=QCheckBox("Collect process CPU/RAM telemetry in separate runs")
         benches.addWidget(self.app_telemetry)
         self.app_hardware=QCheckBox("Collect host per-core CPU, clocks and available temperature sensors")
@@ -831,9 +834,10 @@ class Studio(QMainWindow):
                 if not path.is_absolute() or not path.is_file() or not isinstance(values,list) or any(not isinstance(v,str) or not v for v in values):
                     raise ValueError("Select an executable and a JSON array of argument strings")
                 return {"argv":[str(path),*values],"cwd":str(path.parent)}
-            cfg={"baseline":target(self.app_baseline,self.app_args),"samples":self.app_samples.value(),"telemetry":self.app_telemetry.isChecked(),"hardware":self.app_hardware.isChecked()}
+            cfg={"baseline":target(self.app_baseline,self.app_args),"samples":self.app_samples.value(),"warmups":self.app_warmups.value(),"timeout_seconds":self.app_timeout.value(),"telemetry":self.app_telemetry.isChecked(),"hardware":self.app_hardware.isChecked()}
             if self.app_gpu.currentText()!="Disabled": cfg["gpu"]={"backend":self.app_gpu.currentText(),"adapter":self.app_gpu_adapter.text().strip()}
             if self.app_candidate.text().strip(): cfg["candidate"]=target(self.app_candidate,self.app_candidate_args)
+            if QMessageBox.question(self,"Trusted workloads only","These programs run with your account privileges. Confirm finite, equivalent workloads and trusted executables.")!=QMessageBox.StandardButton.Yes: return
             folder=self.store/"benchmarks"/uuid.uuid4().hex
             folder.mkdir(parents=True)
             config=folder/"config.json"; self.app_report=folder/"report.json"

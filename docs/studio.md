@@ -53,3 +53,7 @@ Automatic BioCompute plans allow one retry per unstable measurement phase, with 
 ## v0.8.6 adaptive measurement
 
 Discovery plans pin the exact reviewed commit and enable one retry for baseline and each measurement phase. Existing explicit manifests retain their retry policy. Only a noisy trial with positive improvement meeting the threshold and sufficient paired wins can retry; never retry stable misses or failed correctness gates. With adaptive_sampling enabled, independent retries increase wall samples (5 to 9 to 17, cap 31), warmups (cap 8) and GPU captures (cap 20); workload arguments and acceptance thresholds remain unchanged. Baseline noise is checked for adaptive wall-clock experiments as well. The report retains attempt evidence and sampling counts, and both initial and confirmation must independently pass. Wrong-project mutation paths and stale reviewed commits now fail with actionable diagnostics. These retries are not statistical proof and do not guarantee an improvement.
+
+## v0.8.7–v0.8.9
+
+Benchmarks is a separate source-independent page; it records finite executable workload comparisons and optional sensor passes without applying changes. See [application benchmarking](application-benchmark.md) and [reviewed automatic refinement](v0.8.9.md). New source changes require successful CI and physical validation before claiming readiness.

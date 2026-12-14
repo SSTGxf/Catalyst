@@ -22,7 +22,7 @@ class Edit:
     stop: int
     replacement_lines: tuple
 
-RULES = ("cpp_unroll", "python_range_sum", "glsl_define", "cpp_define", "hlsl_define", "cpp_constexpr", "python_int", "glsl_lds_padding")
+RULES = ("cpp_unroll", "python_range_sum", "glsl_define", "cpp_define", "hlsl_define", "cpp_constexpr", "python_int", "glsl_lds_padding", "python_auto_range_sum")
 CPP = {".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".hh"}
 
 def _python_comments(text):
@@ -53,6 +53,9 @@ def generate_edits(path, original, rules):
     except UnicodeDecodeError:
         return
     lines = text.splitlines(keepends=True)
+    if suffix==".py" and "python_auto_range_sum" in rules:
+        from .automatic import range_sum_sites
+        yield from range_sum_sites(path,text,Edit)
     # Only the recognized GEMM layout; do not alter dispatch geometry or
     # macro defaults overridden by compiler arguments. Padding is a hypothesis.
     if "glsl_lds_padding" in rules and suffix==".comp" and all(s in text for s in (

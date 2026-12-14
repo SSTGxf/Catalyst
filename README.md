@@ -2,14 +2,34 @@
 
 An experimental, evidence-driven software optimization engine.
 
-Catalyst v0.6.9 builds on isolated Git revision benchmarking with optional process telemetry, Python function profiling, call graphs and evidence-based optimization suggestions. Opt-in mutation search now generates constrained source variants in disposable clones and exports reviewable patches. GPU objectives now drive bounded GLSL variants with repeated, matched captures and independent confirmation. Optional differential output, numerical, image, memory, repeated-workload and secondary regression gates reject incorrect candidates before timing. It does not claim to prove program equivalence.
+Catalyst v0.8.9 developer preview builds on isolated Git revision benchmarking with optional process telemetry, Python function profiling, call graphs and evidence-based optimization suggestions. Opt-in mutation search now generates constrained source variants in disposable clones and exports reviewable patches. GPU objectives now drive bounded GLSL variants with repeated, matched captures and independent confirmation. Optional differential output, numerical, image, memory, repeated-workload and secondary regression gates reject incorrect candidates before timing. It does not claim to prove program equivalence.
 
-## Catalyst Studio (v0.8.0 developer preview)
+## Catalyst Studio (v0.8.9 developer preview)
 
 **Windows executable:** [CatalystStudio.exe in repository files](https://github.com/SSTGxf/Catalyst/blob/main/CatalystStudio.exe). The Windows build workflow publishes the tested binary, checksum and source commit to the root of main after successful smoke tests; Actions artifacts are retained as a fallback. 
 
 
 The Windows x64 standalone `CatalystStudio.exe` is built and smoke-tested by the **Catalyst Studio Windows EXE** Actions workflow. Download the successful run's `CatalystStudio-Windows-x64` artifact, extract the ZIP and double-click the EXE; no Python installation is needed for Studio itself. Source developers can still use `./launch-studio.ps1`. See [Studio usage and limitations](docs/studio.md).
+
+## Application benchmarking (v0.8.7–v0.8.8)
+
+In Studio, open **Benchmarks**, select a trusted executable and an optional comparison version, enter JSON argument arrays, then choose warmups, samples and timeout. A Git checkout is not required. Use finite workloads that perform equivalent work and exit automatically.
+
+```powershell
+python catalyst.py --app-benchmark app.json --report app-results.json
+```
+
+Example app.json (replace the executable paths and workload arguments):
+
+```json
+{"baseline":{"argv":["C:/apps/v1/bench.exe","--iterations","100"]},"candidate":{"argv":["C:/apps/v2/bench.exe","--iterations","100"]},"samples":9,"warmups":2,"timeout_seconds":120,"telemetry":true,"hardware":true}
+```
+
+Results include raw timings, median, variability, speedup, paired wins and executable SHA-256. Optional separate CPU/RAM, host per-logical-core/clock/temperature and explicit-adapter GPU passes report available measured counters. These are descriptive comparisons, not correctness certification; unknown sensors remain unavailable. Arbitrary interactive GUI apps need a reproducible workload harness. See [application benchmarking](docs/application-benchmark.md).
+
+## Reviewed optimization discovery (v0.8.9)
+
+Marker-free Python arithmetic candidates require explicit reviewed site domains. Adaptive search can extend independently confirmed configurations by one compatible edit while preserving all validation and budget gates. Failed candidates never alter the source project. See [v0.8.9 design](docs/v0.8.9.md).
 
 ## Quick start
 
@@ -200,7 +220,10 @@ Opt-in C/C++ `constexpr` and Python integer assignment tuning extend the existin
 - v0.6.4–0.6.5 — confirmed interaction analysis, cross-vendor discovery, probe capability constraints, NVIDIA telemetry and frame-time objective (CI passed; Muse-reported RX 5700 XT exhaustive and adaptive physical results passed; live frame capture pending)
 - v0.6.6–0.6.7 — constrained Pareto optimization, persistent experiment ledger, historical priors, bounded budgets and multi-seed strategy study (hotfix CI passed; operator-reported physical GPU validation passed)
 - v0.6.8–0.6.9 — read-only project discovery, proposed configs, profile-guided search, checkpoint recovery, drift guards, finalist rechecks and bounded consolidation (fresh verification pending)
-- v0.7+ — broader source transformation, production workload integration and physical validation
+- v0.7.0 — opt-in C/C++ constexpr and Python integer tuning
+- v0.8.0–v0.8.6 — Studio, standalone Windows builds, source imports, BioCompute integration and adaptive measurement
+- v0.8.7–v0.8.9 — source-independent benchmarking, hardware evidence and bounded reviewed automatic refinement (new source changes; CI and physical validation required)
+- v0.9+ — broader transformations, reproducible interactive application workloads and production validation
 
 No license has been selected yet.
 
