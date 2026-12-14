@@ -26,7 +26,7 @@ class AutonomyTests(unittest.TestCase):
             plan=root/"plan"; plan.mkdir()
             receipt=root/"import.json"; receipt.write_text(json.dumps({"repo":str(repo),"kind":"github"}))
             auto=materialize(repo,result,plan,receipt)
-            self.assertTrue(Path(auto["directory"]).is_relative_to(repo/".catalyst"))
+            self.assertTrue(Path(auto["directory"]).resolve().is_relative_to((repo/".catalyst").resolve()))
             self.assertEqual(validate_plan(repo,result["baseline"],auto["files"]["experiment.json"],auto["files"]["mutations.json"]),result["baseline"])
             self.assertEqual(git("rev-parse","HEAD"),result["baseline"])
             self.assertFalse((repo/".catalyst/experiment.json").exists())
