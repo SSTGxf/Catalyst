@@ -25,4 +25,7 @@ with tempfile.TemporaryDirectory() as td:
         assert w.stack.currentWidget() is w.pages[name], name
     w.nav['Dashboard'].click()
     assert not w.windowIcon().isNull()
+    assert w.strategy.count()==4
+    assert not w.stop_button.isEnabled()
+    assert not w.resume_button.isEnabled()
     w.close()

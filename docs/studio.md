@@ -19,3 +19,7 @@ All ten sidebar entries now open separate in-window pages, rather than focusing 
 ### Repository binary distribution
 
 Successful Windows builds also publish the actual executable to the `windows-exe` repository branch, with SHA256.txt and SOURCE_COMMIT.txt. The branch isolates large binary history from source development. Publication verifies the artifact checksum and fails if the executable exceeds GitHub's regular file size limit. No untested build is published by this job.
+
+## v0.8.2 usability
+
+Discovery accepts a selected build system and an explicit benchmark argv, and can review and save proposals inside Studio. Optimizer controls override strategy, candidate limit, wall budget and baseline. Stop requests are cooperative at candidate boundaries (not immediate process termination); unfinished required finalist checks revoke review status. Recovery uses the prior run's manifest and pinned baseline, with engine fingerprint validation. Completed reports and checksum-verified patches can be exported; engine logs persist in each run. Windows WDDM counters report the busiest observed physical engine across adapters and aggregate dedicated/shared usage, not per-adapter capacity; unavailable readings are not guessed. GPU polling pauses during runs to reduce interference. Physical validation and exact visual fidelity remain outstanding.

@@ -106,7 +106,7 @@ def assess(report,manifest):
             row["decision"]="secondary_objective_failed"
     return row
 
-def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=None):
+def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=None, stop_file=None):
     configure_timing_policy(manifest)
     depth=configure_composition(manifest)
     configure_search(manifest)
@@ -117,6 +117,9 @@ def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=N
     experiment_count=0
     max_experiments=manifest.get("max_experiments",2*manifest["max_candidates"]+manifest["baseline_retries"]+1+manifest["finalists"]+2*int(manifest["consolidate"]))
     wall_limit=manifest.get("max_wall_seconds")
+    stop_path=Path(stop_file).resolve() if stop_file else None
+    def stop_requested():
+        return stop_path is not None and stop_path.is_file()
     def budget_available(n=1):
         return experiment_count+n<=max_experiments and (wall_limit is None or time.monotonic()-start<wall_limit)
     gpu=cfg.get("profiling", {}).get("gpu")
@@ -314,6 +317,9 @@ def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=N
                     history_summary["written"]+=1
             return row
         while scheduler.pending and len(scheduler.history)<manifest["max_candidates"]:
+            if stop_requested():
+                stop_reason="user_stop_requested"
+                break
             if not budget_available(2):
                 stop_reason="experiment_or_wall_budget"
                 break
@@ -323,7 +329,7 @@ def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=N
             evaluate_variant(*selected)
         # Consolidation uses the top two currently approved candidates only.
         # It is one explicit extra trial, never a concatenation of exported patches.
-        if manifest["consolidate"]:
+        if manifest["consolidate"] and not stop_requested():
             ranked=rank_candidates(records,manifest)
             winners=[next(r for r in records if r["id"]==item["id"]) for item in ranked[:2]]
             union=consolidate([variants[r["configuration_key"]] for r in winners],space) if len(winners)==2 else None
@@ -342,7 +348,9 @@ def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=N
             ranked=rank_candidates(records,manifest)
             for item in ranked[:manifest["finalists"]]:
                 row=next(r for r in records if r["id"]==item["id"])
-                if not budget_available():
+                if stop_requested():
+                    trial={"decision":"user_stop_requested"}
+                elif not budget_available():
                     trial={"decision":"budget_exhausted"}
                 else:
                     experiment_count+=1
@@ -365,6 +373,8 @@ def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=N
                 checkpoint()
                 if ledger:
                     ledger.write(row["configuration_key"],row)
+    if stop_requested():
+        stop_reason="user_stop_requested"
     ranked=rank_candidates(records,manifest)
     result={"schema_version": 5, "mode": "mutation_search", "baseline": sha,
             "baseline_measurements": baseline_report, "baseline_attempts":len(baseline_attempts), "manifest": manifest,

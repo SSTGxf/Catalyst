@@ -350,6 +350,7 @@ def main():
     parser.add_argument("--profile-report", help="Matching baseline Catalyst profile JSON for discovery priorities")
     parser.add_argument("--compiler-cache", action="store_true", help="Propose an existing ccache/sccache launcher for CMake")
     parser.add_argument("--resume-from", help="Recover planning evidence from a previous v0.6.9 patch directory")
+    parser.add_argument("--stop-file", help="Cooperative stop request file for mutation search")
     parser.add_argument("--doctor", action="store_true", help="Check Git and optional CMake availability")
     args = parser.parse_args()
     if args.git:
@@ -392,6 +393,8 @@ def main():
             return 1
     if any((args.plan_dir,args.build_system,args.benchmark_json,args.profile_report,args.compiler_cache)):
         parser.error("Discovery options require --discover")
+    if args.stop_file and not args.mutations:
+        parser.error("--stop-file requires mutation search")
     if args.resume_from and not args.mutations:
         parser.error("--resume-from requires mutation search")
     if not all((args.repo,args.config,args.report)):
@@ -413,7 +416,7 @@ def main():
             if not args.patch_dir or args.candidate is not None or args.trace_dir:
                 raise ValueError("Mutation mode requires --patch-dir and excludes --candidate and --trace-dir")
             manifest = load_manifest(args.mutations)
-            report = search(args.repo, cfg, args.baseline, manifest, args.patch_dir, run, experiment, args.resume_from)
+            report = search(args.repo, cfg, args.baseline, manifest, args.patch_dir, run, experiment, args.resume_from, stop_file=args.stop_file)
             report["catalyst_version"] = VERSION
         else:
             if args.patch_dir:

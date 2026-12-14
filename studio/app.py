@@ -3,6 +3,8 @@ import json
 import os
 import sys
 import uuid
+import shutil
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -13,7 +15,7 @@ from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QFrame, QLabel, QPushButton, QVBoxLayout,
     QHBoxLayout, QGridLayout, QComboBox, QProgressBar, QTableWidget, QTableWidgetItem,
     QHeaderView, QPlainTextEdit, QFileDialog, QDialog, QDialogButtonBox, QFormLayout,
-    QLineEdit, QMessageBox, QScrollArea, QSizePolicy, QMenu, QStackedWidget
+    QLineEdit, QMessageBox, QScrollArea, QSizePolicy, QMenu, QStackedWidget, QSpinBox
 )
 from .model import read_json, load_run, patch_text
 
@@ -23,6 +25,8 @@ FROZEN = getattr(sys, "frozen", False)
 def engine_command(args):
     if FROZEN:
         return str(ROOT / "CatalystEngine.exe"), list(args)
+    if args == ["--telemetry"]:
+        return sys.executable, ["-m","studio.hardware"]
     if args == ["--inventory"]:
         return sys.executable, ["-c", "import json; from profiling.gpu.inventory import inventory; print(json.dumps(inventory()))"]
     return sys.executable, [str(ROOT/"catalyst.py"), *args]
@@ -32,10 +36,10 @@ def configure_engine(process, args):
     process.setProgram(program)
     process.setArguments(argv)
     process.setWorkingDirectory(str(ROOT))
+    env = QProcessEnvironment.systemEnvironment()
     if FROZEN:
-        env = QProcessEnvironment.systemEnvironment()
         env.insert("PYINSTALLER_RESET_ENVIRONMENT", "1")
-        process.setProcessEnvironment(env)
+    process.setProcessEnvironment(env)
 
 ORANGE = "#ff6b22"
 GREEN = "#37ef72"
@@ -220,8 +224,8 @@ class Studio(QMainWindow):
     def __init__(self, data_dir=None):
         super().__init__()
         self.setWindowTitle("CATALYST STUDIO")
-        self.resize(1500, 880)
-        self.setMinimumSize(1050,720)
+        self.resize(1440, 850)
+        self.setMinimumSize(960,600)
         self.store = Path(data_dir or QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))
         self.store.mkdir(parents=True,exist_ok=True)
         self.projects = read_json(self.store/"projects.json",[]) or []
@@ -239,6 +243,10 @@ class Studio(QMainWindow):
         self.proc.finished.connect(self.finished)
         self.proc.errorOccurred.connect(self.process_error)
         self.mode = None
+        self.started_at=None
+        self.last_gpu_sample=0
+        self.gpu_process=QProcess(self)
+        self.gpu_process.finished.connect(self.gpu_done)
         self.active_plan = None
         self.inventory = QProcess(self)
         self.inventory.finished.connect(self.inventory_done)
@@ -258,7 +266,7 @@ class Studio(QMainWindow):
         brandbox.addWidget(label("Optimization Engine for High-Performance Computing","muted"))
         top.addLayout(brandbox)
         top.addStretch()
-        top.addWidget(label("v0.8.1  •  developer preview","muted"))
+        top.addWidget(label("v0.8.2  •  developer preview","muted"))
         top.setContentsMargins(12,4,12,4)
         outer.addLayout(top)
         body = QHBoxLayout()
@@ -303,7 +311,7 @@ class Studio(QMainWindow):
         head.addStretch()
         self.start = QPushButton("▷  Start Optimization")
         self.start.setObjectName("primary")
-        self.start.clicked.connect(self.optimize)
+        self.start.clicked.connect(lambda:self.optimize())
         head.addWidget(self.start)
         main.addLayout(head)
         self.cards = QHBoxLayout()
@@ -314,6 +322,7 @@ class Studio(QMainWindow):
         main.addLayout(grid, 3)
         performance, pl = panel("⌁  Performance Overview")
         self.plot = Plot()
+        self.plot.setMinimumHeight(110)
         pl.addWidget(self.plot,1)
         metrics = QHBoxLayout()
         self.metrics = {}
@@ -344,7 +353,7 @@ class Studio(QMainWindow):
         grid.addWidget(self.hardware,0,1)
         self.discovery_panel, dl = panel("⌕  Discovery")
         self.opportunities = table(["Language / rule","Opportunity","Evidence"])
-        self.opportunities.setMinimumHeight(100)
+        self.opportunities.setMinimumHeight(80)
         dl.addWidget(self.opportunities)
         discover_button = QPushButton("Scan committed project")
         discover_button.clicked.connect(self.discover)
@@ -353,6 +362,7 @@ class Studio(QMainWindow):
         lower = QHBoxLayout()
         self.tree_panel, tl = panel("⑂  Optimization Tree")
         self.tree = Tree()
+        self.tree.setMinimumHeight(105)
         tl.addWidget(self.tree)
         self.tree_status=label("Improved 0  •  Rejected 0  •  Deferred 0","muted")
         tl.addWidget(self.tree_status)
@@ -361,7 +371,7 @@ class Studio(QMainWindow):
         self.patch = QPlainTextEdit()
         self.patch.setReadOnly(True)
         self.patch.setPlaceholderText("Select a reviewable candidate")
-        self.patch.setMinimumHeight(115)
+        self.patch.setMinimumHeight(95)
         ptl.addWidget(self.patch)
         lower.addWidget(self.patch_panel,3)
         self.intel_panel, il = panel("✦  Intelligence")
@@ -373,7 +383,7 @@ class Studio(QMainWindow):
         main.addLayout(lower, 2)
         self.history_panel, hsl = panel("♧  Experiment History")
         self.history = table(["#","Configuration","Change","Result (ms)","Δ vs. baseline","Validation","Status"])
-        self.history.setMinimumHeight(105)
+        self.history.setMinimumHeight(85)
         self.history.cellClicked.connect(self.choose_candidate)
         hsl.addWidget(self.history)
         main.addWidget(self.history_panel, 1)
@@ -388,6 +398,27 @@ class Studio(QMainWindow):
         self.refresh()
         configure_engine(self.inventory, ["--inventory"])
         self.inventory.start()
+        self.sample_gpu()
+
+    def sample_gpu(self):
+        if self.mode or self.gpu_process.state()!=QProcess.ProcessState.NotRunning: return
+        self.last_gpu_sample=time.monotonic()
+        configure_engine(self.gpu_process,["--telemetry"])
+        self.gpu_process.start()
+
+    def gpu_done(self,*args):
+        try:
+            data=json.loads(bytes(self.gpu_process.readAllStandardOutput()).decode())
+            if self.mode: return
+            usage=data.get("busy_percent")
+            dedicated=data.get("dedicated_bytes")
+            shared=data.get("shared_bytes")
+            self.hw["VRAM"][0].setText(f"Dedicated {dedicated/2**30:.2f} GiB · Shared {shared/2**30:.2f} GiB" if dedicated is not None and shared is not None else "Unavailable")
+            self.hw["GPU"][1].setVisible(usage is not None)
+            if usage is not None: self.hw["GPU"][1].setValue(round(usage))
+        except (ValueError,TypeError,UnicodeError):
+            self.hw["GPU"][1].hide()
+            self.hw["VRAM"][0].setText("Unavailable")
 
     def inventory_done(self,*args):
         try:
@@ -438,7 +469,10 @@ class Studio(QMainWindow):
             root=self.store/"runs"/self.project["id"]
             runs=sorted(root.glob("*")) if root.exists() else []
             self.folder=runs[-1] if runs else None
-            self.discovery=read_json(self.store/"discovery"/self.project["id"]/"latest.json",{}) or {}
+            discovery_root=self.store/"discovery"/self.project["id"]
+            self.discovery=read_json(discovery_root/"latest.json",{}) or {}
+            plans=sorted(discovery_root.glob("*/discovery.json"), key=lambda p:p.stat().st_mtime)
+            self.active_plan=plans[-1].parent if plans else None
         self.render_discovery()
         self.refresh()
         self.refresh_page_context()
@@ -501,7 +535,14 @@ class Studio(QMainWindow):
         discovery=page("Discovery","Inspect committed source and review proposed optimization opportunities.")
         self.discovery_detail=table(["Rule / type","Source / blocker","Evidence"])
         discovery.addWidget(self.discovery_detail,1)
+        self.build_choice=QComboBox()
+        self.build_choice.addItems(["Auto-detect","cmake","python","cargo","msbuild","make"])
+        discovery.addWidget(self.build_choice)
+        self.benchmark_input=QLineEdit()
+        self.benchmark_input.setPlaceholderText('Optional benchmark argument array: ["./benchmark","--iterations","100"]')
+        discovery.addWidget(self.benchmark_input)
         self.discovery_button=action(discovery,"Scan committed project",self.discover)
+        self.review_button=action(discovery,"Review and save proposed configuration",self.review_configuration)
         self.discovery_path=label("No discovery report yet.","muted")
         self.discovery_path.setWordWrap(True)
         discovery.addWidget(self.discovery_path)
@@ -509,13 +550,27 @@ class Studio(QMainWindow):
         self.optimizer_info=label("")
         self.optimizer_info.setWordWrap(True)
         optimizer.addWidget(self.optimizer_info)
-        self.optimizer_button=action(optimizer,"Start Optimization",self.optimize)
+        opts=QFormLayout()
+        self.strategy=QComboBox(); self.strategy.addItems(["Manifest default","adaptive","random","exhaustive"])
+        opts.addRow("Search strategy",self.strategy)
+        self.candidate_limit=QSpinBox(); self.candidate_limit.setRange(0,100); self.candidate_limit.setSpecialValueText("Manifest default")
+        opts.addRow("Candidate budget",self.candidate_limit)
+        self.time_limit=QSpinBox(); self.time_limit.setRange(0,86400); self.time_limit.setSpecialValueText("Manifest default")
+        opts.addRow("Wall budget (seconds)",self.time_limit)
+        self.baseline_input=QLineEdit("HEAD"); opts.addRow("Baseline revision",self.baseline_input)
+        optimizer.addLayout(opts)
+        action(optimizer,"Review / edit experiment and mutation configuration",self.review_configuration)
+        self.resume_button=action(optimizer,"Resume selected run",lambda:self.optimize(resume=True))
+        self.optimizer_button=action(optimizer,"Start Optimization",lambda:self.optimize())
         self.optimizer_button.setObjectName("primary")
         self.optimizer_plot=Plot()
         optimizer.addWidget(self.optimizer_plot,1)
         live=page("Live Monitor","Engine output and completed candidate progress.")
         self.live_status=label("Engine ready")
         live.addWidget(self.live_status)
+        self.progress_info=label("No active run","muted")
+        live.addWidget(self.progress_info)
+        self.stop_button=action(live,"Stop after current candidate",self.request_stop)
         live.addWidget(self.log,1)
         validation=page("Validation","Inspect actual candidate decisions and test evidence.")
         self.validation_table=table(["Candidate","Configured tests","Initial","Confirmation","Finalist","Decision"])
@@ -528,11 +583,14 @@ class Studio(QMainWindow):
         self.patch_detail.setReadOnly(True)
         self.patch_detail.setPlaceholderText("No reviewable candidate selected")
         patch.addWidget(self.patch_detail,1)
+        self.export_patch_button=action(patch,"Export selected verified patch",self.export_patch)
         history=page("Experiment Log","Browse measured candidate results and earlier runs.")
         self.history_detail=table(["#","Configuration","Change","Result (ms)","Δ vs. baseline","Validation","Status"])
         self.history_detail.cellClicked.connect(self.choose_candidate)
         history.addWidget(self.history_detail,1)
         action(history,"Open previous run",self.open_run)
+        action(history,"Export completed JSON report",self.export_report)
+        action(history,"Open run folder",self.open_folder)
         hardware=page("Hardware","Live CPU and RAM readings; adapter inventory where available.")
         self.hardware_detail=table(["Component","Reading","Utilization"])
         hardware.addWidget(self.hardware_detail,1)
@@ -589,6 +647,13 @@ class Studio(QMainWindow):
         self.open_button.setEnabled(bool(self.project) and not busy)
         self.discovery_button.setEnabled(bool(self.project) and not busy)
         self.optimizer_button.setEnabled(bool(self.project) and not busy)
+        self.review_button.setEnabled(bool(self.project) and not busy)
+        self.resume_button.setEnabled(bool(self.folder and (self.folder/"patches"/"recovery-state.json").is_file() and (self.folder/"run.json").is_file()) and not busy)
+        self.stop_button.setEnabled(busy and self.mode=="Optimization" and self.folder is not None and not (self.folder/"stop.request").exists())
+        self.export_patch_button.setEnabled(bool(self.run_data.get("completed")) and not busy)
+        budget=self.run_data.get("report",{}).get("budget",{})
+        elapsed=int(time.monotonic()-self.started_at) if self.started_at and busy else int(budget.get("elapsed_seconds",0))
+        self.progress_info.setText(f"Completed candidates: {len(self.run_data.get('rows',[]))} · Elapsed: {elapsed}s · {budget.get('stop_reason','Running' if busy else 'Idle')}")
         self.live_status.setText(self.status.text())
         self.optimizer_plot.data=self.run_data
         self.optimizer_plot.update()
@@ -615,7 +680,12 @@ class Studio(QMainWindow):
 
     def launch(self,mode,args):
         self.mode=mode
+        self.started_at=time.monotonic()
         self.log.clear()
+        if self.folder and mode=="Optimization":
+            (self.folder/"engine.log").write_text("",encoding="utf-8")
+            self.hw["GPU"][1].hide()
+            self.hw["VRAM"][0].setText("Sampling paused during benchmarks")
         configure_engine(self.proc, args)
         self.start.setEnabled(False)
         self.combo.setEnabled(False)
@@ -629,10 +699,81 @@ class Studio(QMainWindow):
         root.mkdir(parents=True,exist_ok=True)
         self.active_plan=root/uuid.uuid4().hex
         args=["--repo",self.project["repo"],"--discover","--plan-dir",str(self.active_plan)]
-        if self.project.get("config"): args+=["--config",self.project["config"]]
+        if self.build_choice.currentIndex() or self.benchmark_input.text().strip():
+            if self.build_choice.currentIndex(): args+=["--build-system",self.build_choice.currentText()]
+            if self.benchmark_input.text().strip():
+                try:
+                    command=json.loads(self.benchmark_input.text())
+                    if not isinstance(command,list) or not command or not all(isinstance(x,str) and x for x in command): raise ValueError()
+                except ValueError:
+                    QMessageBox.warning(self,"Benchmark","Enter a nonempty JSON array of argument strings."); return
+                args+=["--benchmark-json",json.dumps(command)]
+        elif self.project.get("config"): args+=["--config",self.project["config"]]
+        args+=["--baseline",self.baseline_input.text().strip() or "HEAD"]
         self.launch("Discovery",args)
 
-    def optimize(self):
+    def review_configuration(self):
+        if not self.project or self.proc.state()!=QProcess.ProcessState.NotRunning: return
+        p=self.project
+        cfg=self.discovery.get("proposed_config") or (read_json(p["config"],{}) if p.get("config") else {})
+        manifest=self.discovery.get("proposed_manifest") or (read_json(p["mutations"],{}) if p.get("mutations") else {})
+        dialog=QDialog(self); dialog.setWindowTitle("Review trusted experiment and mutations"); dialog.resize(900,650)
+        layout=QVBoxLayout(dialog)
+        warning=label("Review executable argument arrays, correctness tests and opt-in mutation sites. Saving does not execute any commands.","muted"); warning.setWordWrap(True); layout.addWidget(warning)
+        editors=[]
+        for title,obj in (("Experiment configuration",cfg),("Mutation configuration",manifest)):
+            layout.addWidget(label(title,"section"))
+            edit=QPlainTextEdit(json.dumps(obj,indent=2)); layout.addWidget(edit,1); editors.append(edit)
+        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dialog.accept); buttons.rejected.connect(dialog.reject); layout.addWidget(buttons)
+        if dialog.exec()!=QDialog.DialogCode.Accepted: return
+        try:
+            cfg,manifest=[json.loads(x.toPlainText()) for x in editors]
+            if not isinstance(cfg,dict) or not cfg.get("test") or not cfg.get("benchmark") or not isinstance(manifest,dict) or not manifest.get("files") or not manifest.get("rules"):
+                raise ValueError("Real test and benchmark commands, files and mutation rules are required.")
+            native=cfg.get("profiling",{}).get("windows",{}).get("export",{})
+            if native.get("profile") and not Path(native["profile"]).is_absolute():
+                raise ValueError("Use an absolute Windows profile path before saving.")
+            root=self.store/"configurations"/p["id"]/uuid.uuid4().hex
+            root.mkdir(parents=True)
+            for key,obj in (("config",cfg),("mutations",manifest)):
+                path=root/(key+".json")
+                path.write_text(json.dumps(obj,indent=2,allow_nan=False),encoding="utf-8")
+                p[key]=str(path)
+            self.save_projects(); self.refresh_page_context()
+            self.status.setText("● Reviewed configuration saved; engine validates on launch")
+        except (ValueError,OSError,TypeError,AttributeError) as exc:
+            QMessageBox.warning(self,"Configuration not saved",str(exc))
+
+    def request_stop(self):
+        if self.mode=="Optimization" and self.folder:
+            (self.folder/"stop.request").touch()
+            self.status.setText("● Stop requested — finishing current candidate")
+            self.refresh_page_state()
+
+    def export_report(self):
+        if not self.folder or not (self.folder/"report.json").is_file(): return
+        destination=QFileDialog.getSaveFileName(self,"Export report","catalyst-report.json","JSON (*.json)")[0]
+        if destination: shutil.copyfile(self.folder/"report.json",destination)
+
+    def export_patch(self):
+        if not self.folder or not self.run_data.get("completed") or self.mode: return
+        item=next((r for r in self.run_data.get("rows",[]) if r["id"]==self.selected_id),None) or self.run_data.get("best")
+        if not item or item["decision"]!="review_required": return
+        from .model import verified_patch
+        try: source=verified_patch(self.folder,item)
+        except (ValueError,OSError) as exc:
+            QMessageBox.warning(self,"Patch unavailable",str(exc)); return
+        destination=QFileDialog.getSaveFileName(self,"Export verified patch",item["id"]+".patch","Patch (*.patch)")[0]
+        if destination: shutil.copyfile(source,destination)
+
+    def open_folder(self):
+        if self.folder:
+            from PySide6.QtGui import QDesktopServices
+            from PySide6.QtCore import QUrl
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.folder)))
+
+    def optimize(self,resume=False):
         if self.proc.state()!=QProcess.ProcessState.NotRunning: return
         if not self.project:
             self.add_project()
@@ -644,16 +785,38 @@ class Studio(QMainWindow):
         if QMessageBox.question(self,"Start trusted experiment",
             "Catalyst executes commands from the selected repository and configurations with your account privileges. Worktrees are not a security sandbox.\n\nRun the reviewed configurations? No patch will be applied automatically.")!=QMessageBox.StandardButton.Yes:
             return
+        previous=self.folder if resume else None
+        if previous and not (previous/"patches"/"recovery-state.json").is_file(): return
+        manifest=read_json(previous/"mutations.json" if previous else p["mutations"],None)
+        if not isinstance(manifest,dict):
+            QMessageBox.warning(self,"Mutation configuration","Invalid or missing mutation JSON."); return
+        if not previous:
+            if self.strategy.currentIndex(): manifest["strategy"]=self.strategy.currentText()
+            if self.candidate_limit.value(): manifest["max_candidates"]=self.candidate_limit.value()
+            if self.time_limit.value(): manifest["max_wall_seconds"]=self.time_limit.value()
+        meta=read_json(previous/"run.json",{}) if previous else {}
+        baseline=meta.get("baseline",self.baseline_input.text().strip() or "HEAD")
+        if previous: baseline=(read_json(previous/"patches"/"plan.json",{}) or {}).get("baseline",baseline)
+        config=meta.get("config",p["config"])
+        if previous and meta.get("repo")!=p["repo"]:
+            QMessageBox.warning(self,"Recovery","Selected repository does not match the original run."); return
         self.folder=self.store/"runs"/p["id"]/(datetime.now().strftime("%Y%m%d-%H%M%S")+"-"+uuid.uuid4().hex[:8])
         self.folder.mkdir(parents=True)
+        (self.folder/"mutations.json").write_text(json.dumps(manifest,indent=2),encoding="utf-8")
+        (self.folder/"run.json").write_text(json.dumps({"baseline":baseline,"config":config,"repo":p["repo"]}),encoding="utf-8")
         self.selected_id=None
-        self.launch("Optimization",["--repo",p["repo"],"--config",p["config"],"--mutations",p["mutations"],
-                                    "--patch-dir",str(self.folder/"patches"),"--report",str(self.folder/"report.json")])
+        args=["--repo",p["repo"],"--config",config,"--mutations",str(self.folder/"mutations.json"),"--baseline",baseline,
+              "--patch-dir",str(self.folder/"patches"),"--report",str(self.folder/"report.json"),"--stop-file",str(self.folder/"stop.request")]
+        if previous: args+=["--resume-from",str(previous/"patches")]
+        self.navigate("Live Monitor")
+        self.launch("Optimization",args)
 
     def log_output(self):
         text=bytes(self.proc.readAllStandardOutput()).decode("utf-8",errors="replace")
         self.log.moveCursor(QTextCursor.MoveOperation.End)
         self.log.insertPlainText(text)
+        if self.mode=="Optimization" and self.folder:
+            with (self.folder/"engine.log").open("a",encoding="utf-8") as log: log.write(text)
 
     def process_error(self,error):
         self.log.appendPlainText(self.proc.errorString())
@@ -667,7 +830,9 @@ class Studio(QMainWindow):
             (self.active_plan.parent/"latest.json").write_text(json.dumps(self.discovery),encoding="utf-8")
             self.render_discovery()
             self.log.appendPlainText("\nReview proposals in: "+str(self.active_plan))
-        self.status.setText("● Engine ready" if code==0 else f"● Run failed (exit {code}) — see log")
+        stopped=self.mode=="Optimization" and self.folder and (self.folder/"stop.request").exists()
+        self.status.setText("● Stopped safely — review report" if stopped and code==0 else ("● Engine ready" if code==0 else f"● Run failed (exit {code}) — see log"))
+        self.refresh_page_context()
         self.start.setEnabled(True)
         self.combo.setEnabled(True)
         self.mode=None
@@ -711,6 +876,7 @@ class Studio(QMainWindow):
         for name,text,value in (("CPU",f"{psutil.cpu_count()} logical cores · {cpu:.0f}%",cpu),
                                ("RAM",f"{mem.used/2**30:.1f} / {mem.total/2**30:.1f} GiB",mem.percent)):
             l,b=self.hw[name]; l.setText(text); b.setValue(int(value)); b.show()
+        if not self.mode and time.monotonic()-self.last_gpu_sample>=10: self.sample_gpu()
         self.run_data=load_run(self.folder) if self.folder else {}
         rows=self.run_data.get("rows",[])
         best=self.run_data.get("best") or {}
@@ -750,6 +916,9 @@ class Studio(QMainWindow):
             QMessageBox.warning(self,"Experiment running","Allow the engine to finish before closing. Abrupt termination may leave child processes.")
             event.ignore()
         else:
+            if self.gpu_process.state()!=QProcess.ProcessState.NotRunning:
+                self.gpu_process.kill()
+                self.gpu_process.waitForFinished(1000)
             if self.inventory.state()!=QProcess.ProcessState.NotRunning:
                 self.inventory.kill()
                 self.inventory.waitForFinished(1000)

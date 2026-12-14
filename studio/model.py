@@ -66,3 +66,18 @@ def patch_text(folder, item):
         return path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return "Patch unavailable."
+
+
+def verified_patch(folder,item):
+    """Require final review status and match the engine's SHA256 before export."""
+    import hashlib
+    if item.get("decision")!="review_required" or not item.get("patch"):
+        raise ValueError("Candidate is not reviewable.")
+    root=(Path(folder)/"patches").resolve()
+    path=(root/item["patch"]).resolve()
+    if path.parent!=root or path.suffix!=".patch" or not path.is_file():
+        raise ValueError("Patch is not a run-local export.")
+    expected=item.get("raw",{}).get("patch_sha256")
+    if not expected or hashlib.sha256(path.read_bytes()).hexdigest()!=expected:
+        raise ValueError("Patch checksum does not match the completed report.")
+    return path
