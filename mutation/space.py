@@ -69,6 +69,8 @@ class ParameterSpace:
         count=0
         for path,source in sources.items():
             for edit in generate_edits(path,source,manifest["rules"]):
+                if edit.rule.startswith("glsl_lds_padding_") and edit.rule not in manifest["domains"].get(site_key(edit),[]):
+                    continue
                 count+=1
                 if count>MAX_EDITS:
                     raise ValueError("Parameter space exceeds 1024 available edits")

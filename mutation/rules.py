@@ -22,7 +22,7 @@ class Edit:
     stop: int
     replacement_lines: tuple
 
-RULES = ("cpp_unroll", "python_range_sum", "glsl_define", "cpp_define", "hlsl_define", "cpp_constexpr", "python_int")
+RULES = ("cpp_unroll", "python_range_sum", "glsl_define", "cpp_define", "hlsl_define", "cpp_constexpr", "python_int", "glsl_lds_padding")
 CPP = {".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".hh"}
 
 def _python_comments(text):
@@ -53,6 +53,19 @@ def generate_edits(path, original, rules):
     except UnicodeDecodeError:
         return
     lines = text.splitlines(keepends=True)
+    # Only the recognized GEMM layout; do not alter dispatch geometry or
+    # macro defaults overridden by compiler arguments. Padding is a hypothesis.
+    if "glsl_lds_padding" in rules and suffix==".comp" and all(s in text for s in (
+            "layout(local_size_x=8,local_size_y=8) in;",
+            "shared float sa[TILE_M][17];","shared float sb[16][33];",
+            "sa[ly+i*8u][j]","sb[j][lx+24u]","j<16u","i<512u","q=i%32u")):
+        for i,line in enumerate(lines):
+            match=re.fullmatch(r"(shared float (sa|sb)\[(?:TILE_M|16)\]\[)(17|33)(\];[ \t]*(?:\r?\n)?)",line)
+            if match:
+                current=int(match[3])
+                for value in (current-1,current+1,current+3):
+                    yield Edit(path,f"glsl_lds_padding_{match[2]}_{value}",i+1,i,i+1,
+                               (match[1]+str(value)+match[4],))
     python_comments = _python_comments(text) if suffix == ".py" else set()
     for i, line in enumerate(lines[:-1]):
         ending = "\r\n" if line.endswith("\r\n") else "\n"

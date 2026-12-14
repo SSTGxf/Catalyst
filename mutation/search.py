@@ -171,8 +171,10 @@ def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=N
                 raise ValueError("Mutation source allowlist exceeds 64 MiB")
             sources[path]=data
         space=ParameterSpace(sources,manifest)
+        if not space.groups:
+            raise ValueError("No eligible mutation sites in selected baseline. Scan and review a fresh plan.")
         scheduler=Scheduler(space)
-        if not (gpu and ("dispatch" in gpu or "biocompute" in gpu or "frames" in gpu)) and any(e.rule.startswith(("glsl_define_","hlsl_define_")) for group in space.groups for e in group):
+        if not (gpu and ("dispatch" in gpu or "biocompute" in gpu or "frames" in gpu or "biocompute_tune" in gpu)) and any(e.rule.startswith(("glsl_define_","hlsl_define_","glsl_lds_padding_")) for group in space.groups for e in group):
             raise ValueError("Shader mutations require GPU objective and correctness tests")
         plan={"space":space.describe(),"strategy":scheduler.strategy,"seed":manifest["seed"],"pool_count":scheduler.pool_count,
               "candidate_budget":manifest["max_candidates"],"host":host_profile(),"max_experiments":max_experiments,"max_wall_seconds":wall_limit}

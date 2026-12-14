@@ -4,6 +4,7 @@ import statistics
 import subprocess
 from .dispatch import collect_dispatch
 from .biocompute import collect_biocompute
+from .biocompute_tune import collect_tune
 from .frames import collect_frames, METRICS
 
 def configure_objective(p):
@@ -74,12 +75,17 @@ def losses(trace):
 def evaluate(captures,policy,source="dispatch"):
     if source=="frames":
         return evaluate_frames(captures,policy)
-    sig_fn=workload_signature if source=="dispatch" else aggregate_signature
+    def tune_signature(trace):
+        key=("tile32_gemm",trace["work_items"])
+        return {key:int(trace["workload"][5])},{key:trace["median_ns"]}
+    sig_fn=workload_signature if source=="dispatch" else tune_signature if source=="biocompute_tune" else aggregate_signature
     id_fn=identity if source=="dispatch" else aggregate_identity
     all_traces=[t for traces in captures.values() for t in traces]
     if not all_traces or any(len(v)!=policy["captures"] for v in captures.values()):
         raise ValueError("Incomplete GPU capture series")
     ids=id_fn(all_traces[0])
+    if source=="biocompute_tune" and any(t["workload"]!=all_traces[0]["workload"] for t in all_traces):
+        raise ValueError("BioCompute tune workload changed")
     signature,_=sig_fn(all_traces[0])
     reference_losses=losses(all_traces[0]) if source=="biocompute" else None
     loss_failures=[]
@@ -178,11 +184,12 @@ def evaluate_frames(captures,policy):
 def objective_metric(g):
     if g.get("source")=="frames":
         return "presentmon_"+g.get("frame_metric","p99_frame_ms")
+    if g.get("source")=="biocompute_tune": return "biocompute_tune_gpu_median"
     return "biocompute_kernel_interval_sum" if g.get("source")=="biocompute" else "gpu_interval_sum"
 
 def collect_objective(cfg,paths,timeout,collector=None):
-    source=next(k for k in ("dispatch","biocompute","frames") if k in cfg)
-    collector=collector or {"dispatch":collect_dispatch,"biocompute":collect_biocompute,"frames":collect_frames}[source]
+    source=next(k for k in ("dispatch","biocompute","frames","biocompute_tune") if k in cfg)
+    collector=collector or {"dispatch":collect_dispatch,"biocompute":collect_biocompute,"frames":collect_frames,"biocompute_tune":collect_tune}[source]
     policy=dict(cfg["objective"])
     if source=="frames":
         policy["frame_metric"]=cfg["frames"]["metric"]

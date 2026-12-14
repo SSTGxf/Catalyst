@@ -4,14 +4,14 @@ from .objective import configure_objective
 from .frames import configure_frames
 
 def configure_gpu(cfg, command):
-    if not isinstance(cfg,dict) or set(cfg)-{"inventory","telemetry","dispatch","required","objective","biocompute","frames"}:
+    if not isinstance(cfg,dict) or set(cfg)-{"inventory","telemetry","dispatch","required","objective","biocompute","frames","biocompute_tune"}:
         raise ValueError("Invalid GPU profiling configuration")
     if not cfg:
         return cfg
     for key,default in (("inventory",True),("required",True)):
         if type(cfg.setdefault(key,default)) is not bool:
             raise ValueError("GPU "+key+" must be boolean")
-    if not cfg["inventory"] and not any(k in cfg for k in ("telemetry","dispatch","biocompute","frames")):
+    if not cfg["inventory"] and not any(k in cfg for k in ("telemetry","dispatch","biocompute","frames","biocompute_tune")):
         raise ValueError("GPU profiling requires at least one collector")
     if "telemetry" in cfg:
         t=cfg["telemetry"]
@@ -45,7 +45,7 @@ def configure_gpu(cfg, command):
         if type(n) is not int or not 1<=n<=100000:
             raise ValueError("Invalid minimum dispatch count")
     if "objective" in cfg:
-        if sum(k in cfg for k in ("dispatch","biocompute","frames"))!=1 or not cfg["required"]:
+        if sum(k in cfg for k in ("dispatch","biocompute","frames","biocompute_tune"))!=1 or not cfg["required"]:
             raise ValueError("GPU objective requires exactly one mandatory timing source")
         configure_objective(cfg["objective"])
     if "dispatch" in cfg:
@@ -67,6 +67,18 @@ def configure_gpu(cfg, command):
         options=b.setdefault("options",{})
         if not isinstance(options,dict) or set(options)-{"fast_path","v22","deep_v22","fused_qkv","optimized","pooled","recompute"} or any(type(v) is not int or v not in (0,1) for v in options.values()):
             raise ValueError("BioCompute options must be supported binary feature switches")
+    if "biocompute_tune" in cfg:
+        b=cfg["biocompute_tune"]
+        if not isinstance(b,dict) or set(b)-{"command","expected_device","expected_vendor_id","m","n","k","batch","repeats"}:
+            raise ValueError("Invalid BioCompute tune configuration")
+        command(b.get("command"))
+        if not isinstance(b.get("expected_device"),str) or not b["expected_device"]:
+            raise ValueError("Require exact GPU name")
+        for key,lo,hi in (("m",1,1024),("n",1,1024),("k",1,1024),("batch",1,16),("repeats",3,100)):
+            if type(b.get(key)) is not int or not lo<=b[key]<=hi: raise ValueError("Invalid tune "+key)
+        vendor=b.setdefault("expected_vendor_id",4098)
+        if type(vendor) is not int or not 0<=vendor<=2**32-1: raise ValueError("Invalid vendor")
+        if not cfg.get("objective"): raise ValueError("Tune collector requires GPU objective")
     if "frames" in cfg:
         configure_frames(cfg["frames"],command)
     for collector in ("dispatch","biocompute"):
