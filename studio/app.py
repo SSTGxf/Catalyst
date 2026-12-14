@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 from .model import read_json, load_run, patch_text, visual_parity
 from .github_browser import GitHubDialog
 from integration.github_native import account_name
-from .autopilot import PRESETS, apply_preset
+from .autopilot import PRESETS, apply_preset, load_queue, save_queue
 from .workbench import WorkloadDialog
 from . import results as dashboard_results
 
@@ -210,6 +210,40 @@ class Plot(QWidget):
         p.setPen(QColor(MUTED))
         p.drawText(r.left(), self.height()-7, "Completed candidates · best reviewable measured time (ms)")
 
+class SelectedPlot(Plot):
+    """Dashboard plots actual measurements and keeps rejected candidates visible."""
+    def paintEvent(self,event):
+        series=self.data.get("series")
+        if not series: return super().paintEvent(event)
+        points=[(i,x) for i,x in enumerate(series) if x.get("value") is not None]
+        if not points: return super().paintEvent(event)
+        p=QPainter(self); p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r=self.rect().adjusted(52,18,-18,-40)
+        vals=[item["value"] for _,item in points]
+        low,high=min(vals),max(vals)
+        pad=max((high-low)*.12,abs(high)*.025,.001); low,high=low-pad,high+pad
+        def y(v): return r.bottom()-(v-low)/(high-low)*r.height()
+        def x(i): return r.left()+i/max(1,len(series)-1)*r.width()
+        for k in range(4):
+            v=low+(high-low)*k/3
+            p.setPen(QColor("#373a41")); p.drawLine(QPointF(r.left(),y(v)),QPointF(r.right(),y(v)))
+            p.setPen(QColor(MUTED)); p.drawText(2,int(y(v))+4,f"{v:.2f}")
+        if series[0].get("value") is not None:
+            p.setPen(QPen(QColor(MUTED),1,Qt.PenStyle.DashLine))
+            p.drawLine(QPointF(r.left(),y(series[0]["value"])),QPointF(r.right(),y(series[0]["value"])))
+        prev=None
+        for i,item in points:
+            pt=QPointF(x(i),y(item["value"]))
+            if prev is not None:
+                p.setPen(QPen(QColor(ORANGE),2)); p.drawLine(prev,pt)
+            prev=pt
+            p.setPen(QPen(QColor("#101113"),1))
+            p.setBrush(QColor(ORANGE if item.get("confirmed") else MUTED)); p.drawEllipse(pt,4,4)
+            if len(series)<=8:
+                p.setPen(QColor(MUTED)); p.drawText(int(pt.x())-12,r.bottom()+17,item["label"][:8])
+        p.setPen(QColor(MUTED))
+        p.drawText(r.left(),self.height()-7,self.data.get("caption","Measured values"))
+
 class Tree(QWidget):
     def __init__(self):
         super().__init__()
@@ -303,7 +337,7 @@ class Studio(QMainWindow):
         self.result_entries=[]
         self.active_result=None
         self.result_warning=""
-        self.queue=[]
+        self.queue=load_queue(self.store)
         self.queue_running=False
         self.auto_scan_after_import=False
         self.selected_id = None
@@ -443,7 +477,7 @@ class Studio(QMainWindow):
         progression, graph_layout=panel("Performance progression")
         self.graph_hint=label("Selected experiment · measured candidate history","muted")
         self.graph_hint.setWordWrap(True); graph_layout.addWidget(self.graph_hint)
-        self.selected_plot=Plot(); self.selected_plot.setMinimumHeight(180)
+        self.selected_plot=SelectedPlot(); self.selected_plot.setMinimumHeight(180)
         graph_layout.addWidget(self.selected_plot,1)
         left.addWidget(progression)
         results_panel, rl=panel("Experiment history")
@@ -688,7 +722,7 @@ class Studio(QMainWindow):
 
     def browse_github(self):
         if self.mode or self.queue_running: return
-        dialog=GitHubDialog(self)
+        dialog=GitHubDialog(self, self.store)
         accepted=dialog.exec()==QDialog.DialogCode.Accepted
         self.update_account()
         if not accepted: return
@@ -991,6 +1025,7 @@ class Studio(QMainWindow):
     def update_account(self):
         name=account_name()
         self.account_button.setText("GitHub · "+name if name else "Sign in to GitHub")
+        self.account_button.setToolTip("Signed in as "+name if name else "Connect your GitHub account")
 
     def save_settings(self):
         if self.mode or self.proc.state()!=QProcess.ProcessState.NotRunning:
@@ -1055,7 +1090,10 @@ class Studio(QMainWindow):
             self.project.get("source_kind")=="github" and self.project.get("github_branch") and self.project.get("github_auth")) and not busy and not self.queue_running)
         budget=self.run_data.get("report",{}).get("budget",{})
         elapsed=int(time.monotonic()-self.started_at) if self.started_at and busy else int(budget.get("elapsed_seconds",0))
-        self.progress_info.setText(f"Completed candidates: {len(self.run_data.get('rows',[])) if self.mode=='Optimization' else 0} · Elapsed: {elapsed}s · {budget.get('stop_reason','Running' if busy else 'Idle') if self.mode=='Optimization' else self.mode or 'Idle'}")
+        stage=read_json(self.folder/"patches"/"stage.json",{}) if self.folder and self.mode=="Optimization" else {}
+        stage=stage or {}
+        stage_name=stage.get("stage",self.mode or "Idle")
+        self.progress_info.setText(f"{stage_name} · {len(self.run_data.get('rows',[])) if self.mode=='Optimization' else 0} candidates completed · Elapsed: {elapsed}s")
         self.live_status.setText(self.status.text())
         if self.mode:
             self.results_status.setText(self.status.text()+" · "+str(elapsed)+"s · "+self.result_warning)
@@ -1501,15 +1539,25 @@ class Studio(QMainWindow):
         if QMessageBox.question(self,"Approve queued experiment",
             "Queue "+job["name"]+" at "+job["baseline"]+"? Its saved build, test and benchmark commands will run with your privileges when you start the queue. No patch will be applied automatically.")!=QMessageBox.StandardButton.Yes: return
         self.queue.append(job)
+        if not self.persist_queue(): self.queue.pop()
         self.refresh_page_state()
+
+    def persist_queue(self):
+        try:
+            save_queue(self.store,self.queue); return True
+        except (OSError,ValueError) as exc:
+            QMessageBox.warning(self,"Queue could not be saved",str(exc)); return False
 
     def clear_queue(self):
         if not self.queue_running:
+            previous=self.queue[:]
             self.queue.clear()
+            if not self.persist_queue(): self.queue=previous
             self.refresh_page_state()
 
     def run_queue(self):
         if self.mode or self.queue_running or not self.queue: return
+        if QMessageBox.question(self,"Run reviewed queue",f"Run {len(self.queue)} saved experiment(s) with the pinned configurations? Only run trusted workloads.")!=QMessageBox.StandardButton.Yes: return
         self.queue_running=True
         self.start_next_job()
 
@@ -1536,6 +1584,8 @@ class Studio(QMainWindow):
         except (OSError,ValueError) as exc:
             self.queue.insert(0,job); self.queue_running=False
             QMessageBox.warning(self,"Queue paused",str(exc)); self.refresh_page_state(); return
+        if not self.persist_queue():
+            self.queue.insert(0,job); self.queue_running=False; self.refresh_page_state(); return
         self.selected_id=None
         self.navigate("Live Monitor")
         self.launch("Optimization",["--repo",job["repo"],"--config",str(config),"--mutations",str(self.folder/"mutations.json"),
@@ -1779,6 +1829,13 @@ def main():
             version=bytes(process.readAllStandardOutput()).decode("utf-8").strip()
             if process.exitCode()!=0 or not version.startswith("0."):
                 raise RuntimeError("Bundled engine version check failed: "+version)
+            if FROZEN:
+                configure_engine(process,["--doctor"],{})
+                process.start()
+                if not process.waitForStarted(30000) or not process.waitForFinished(60000): raise RuntimeError("Bundled runtime doctor failed")
+                bundled_info=json.loads(bytes(process.readAllStandardOutput()).decode("utf-8"))
+                assert bundled_info["git"]["status"]=="ok" and "mingit" in bundled_info["git"]["executable"].lower(),bundled_info
+                assert bundled_info["python"]["status"]=="ok" and "python-runtime" in bundled_info["python"]["executable"].lower(),bundled_info
             target=os.environ.get("CATALYST_SMOKE_PYTHON")
             if target:
                 # Exercise the exact saved-setting -> GUI -> frozen worker route.

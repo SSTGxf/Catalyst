@@ -62,3 +62,15 @@ def prepare_job(store,project,manifest,baseline):
     # Preserve the original JSON format; the CLI loads and validates it again.
     return dict(project_id=project["id"],name=project["name"],repo=project["repo"],baseline=sha,
                 config=snapshot,manifest=m)
+
+def load_queue(store):
+    data=read_json(Path(store)/"queue.json",[])
+    if not isinstance(data,list): return []
+    return [j for j in data[:100] if isinstance(j,dict) and all(k in j for k in ("project_id","name","repo","baseline","config","manifest")) and isinstance(j["config"],dict) and isinstance(j["manifest"],dict)]
+
+def save_queue(store,jobs):
+    if len(jobs)>100: raise ValueError("Queue supports at most 100 jobs.")
+    path=Path(store)/"queue.json"
+    tmp=path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(jobs,indent=2,allow_nan=False),encoding="utf-8")
+    tmp.replace(path)

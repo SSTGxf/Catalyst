@@ -138,6 +138,19 @@ def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=N
     cfg["profiling"] = {"gpu":copy.deepcopy(gpu)} if gpu else {}
     output = Path(output).resolve()
     output.mkdir(parents=True, exist_ok=False)
+    stage_events=[]
+    stage_started=time.monotonic()
+    def stage(name):
+        nonlocal stage_started
+        now=time.monotonic()
+        if stage_events:
+            stage_events[-1]["duration_seconds"]=now-stage_started
+        stage_started=now
+        stage_events.append({"stage":name,"elapsed_seconds":now-start})
+        tmp=output/"stage.tmp"
+        tmp.write_text(json.dumps({"stage":name,"events":stage_events},indent=2),encoding="utf-8")
+        tmp.replace(output/"stage.json")
+    stage("Preparing isolated source and mutation space")
     timeout = cfg["timeout_seconds"]
     local = Path(repo).expanduser()
     if local.exists():
@@ -196,6 +209,7 @@ def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=N
             if not budget_available():
                 raise RuntimeError("Experiment budget exhausted before stable baseline")
             experiment_count+=1
+            stage(f"Baseline measurement · attempt {attempt+1}")
             baseline_report=experiment(str(clone),baseline_cfg,sha,None)
             baseline_attempts.append(baseline_report)
             baseline_sampling.append(sample_settings(baseline_cfg))
@@ -261,6 +275,7 @@ def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=N
         def evaluate_variant(variant,selection):
             nonlocal experiment_count
             name = f"candidate-{len(records)+1:03d}"
+            stage(name+" · preparing source variant")
             first_edit=variant.edits[0]
             row={"id":name,"path":first_edit.path,"rule":first_edit.rule if len(variant.edits)==1 else "combined",
                  "line":first_edit.line,"changes":variant.describe(),"change_count":len(variant.edits),
@@ -304,6 +319,7 @@ def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=N
                     attempts=[]
                     for attempt in range(retries+1):
                         experiment_count+=1
+                        stage(name+" · "+phase+" build / validation / benchmark · attempt "+str(attempt+1))
                         measurements=experiment(str(clone),phase_cfg,sha,candidate)
                         assessment=assess_trial(measurements,manifest,anchor,assess)
                         attempts.append({"assessment":assessment,"measurements":measurements,"sampling":sample_settings(phase_cfg)})
@@ -336,6 +352,7 @@ def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=N
                             row["decision"]="parent_confirmation_budget_exhausted"
                         else:
                             experiment_count+=1
+                            stage(name+" · parent comparison")
                             report=experiment(str(clone),phase_cfg,parent["commit"],candidate)
                             from .trials import candidate_anchor
                             row["parent_measurements"]=report
@@ -398,6 +415,7 @@ def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=N
                 else:
                     experiment_count+=1
                     try:
+                        stage(row["id"]+" · finalist recheck")
                         report=experiment(str(clone),cfg,sha,row["commit"])
                         trial=assess_trial(report,manifest,anchor,assess)
                         row["finalist_measurements"]=report
@@ -418,12 +436,14 @@ def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=N
                     ledger.write(row["configuration_key"],row)
     if stop_requested():
         stop_reason="user_stop_requested"
+    stage("Finalizing report")
     ranked=rank_candidates(records,manifest)
     result={"schema_version": 5, "mode": "mutation_search", "baseline": sha,
             "baseline_measurements": baseline_report, "baseline_attempts":len(baseline_attempts), "baseline_sampling":baseline_sampling, "manifest": manifest,
             "candidates": records, "generated": len(records),
             "search_plan":plan,
             "budget":{"experiments_used":experiment_count,"max_experiments":max_experiments,"elapsed_seconds":time.monotonic()-start,"stop_reason":stop_reason},
+            "stage_timeline":stage_events,
             "history":history_summary,"recovery":recovery_summary,"finalists":finalists,"consolidation":consolidation,"pareto_frontier":[r["id"] for r in ranked if r["pareto_optimal"]],
             "fresh_evaluations":sum(r["decision"] not in ("historical_deferred","recovery_deferred") for r in records),
             "interaction_analysis":analyze_interactions(records),

@@ -64,10 +64,19 @@ jobs:
           & .\mingit\cmd\git.exe --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Set-Content -Encoding ascii github-client-id.txt "$env:OAUTH_CLIENT_ID"
+      - name: Fetch pinned Python runtime
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Invoke-WebRequest -Uri "https://www.python.org/ftp/python/3.14.11/python-3.14.11-amd64.zip" -OutFile python-runtime.zip
+          if ((Get-FileHash python-runtime.zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne "3cc72b5a42e613a1927f9fcf8c595760164fb488ec86db37bda4d6c6f0e75d6e") { throw "Python SHA256 mismatch" }
+          Expand-Archive python-runtime.zip -DestinationPath python-runtime
+          & .\python-runtime\python.exe -I -c "import sys, unittest, json, cProfile; print(sys.version)"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build single-file Studio EXE
         shell: pwsh
         run: |
-          python -m PyInstaller --noconfirm --clean --onefile --windowed --name CatalystStudio --paths . --noupx --add-binary "dist/CatalystEngine.exe;." --add-binary "PresentMon.exe;." --add-data "third_party/PresentMon-LICENSE.txt;third_party" --add-data "mingit;mingit" --add-data "github-client-id.txt;." packaging/studio_entry.py
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name CatalystStudio --paths . --noupx --add-binary "dist/CatalystEngine.exe;." --add-binary "PresentMon.exe;." --add-data "third_party/PresentMon-LICENSE.txt;third_party" --add-data "mingit;mingit" --add-data "python-runtime;python-runtime" --add-data "github-client-id.txt;." packaging/studio_entry.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify standalone GUI and bundled engine
         shell: pwsh

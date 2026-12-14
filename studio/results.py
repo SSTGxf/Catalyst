@@ -196,7 +196,8 @@ def presentation(entry,rows,report):
     primary=rows[0]
     if mode=="Optimization" and entry.get("path"):
         data=load_run(Path(entry["path"]).parent)
-        out["plot"]=data
+        series=[{"label":"Base","value":data.get("baseline"),"confirmed":True}]+[{"label":"C"+str(i+1),"value":item.get("result"),"confirmed":item.get("decision")=="review_required"} for i,item in enumerate(data.get("rows",[]))]
+        out["plot"]={**data,"series":series,"caption":"Measured time (ms) · orange: reviewable / baseline; gray: other candidates"}
         out["graph_hint"]="Measured candidates · original baseline · "+str(len(data.get("rows",[])))+" evaluated"
         best=data.get("best") or {}
         out["confirmed"]=best.get("decision")=="review_required"
@@ -216,6 +217,14 @@ def presentation(entry,rows,report):
     out["original"]=(primary[1],primary[0])
     out["candidate"]=(primary[2],primary[0])
     out["change"]=(primary[3],"Independently confirmed" if out["confirmed"] else "Descriptive / not confirmed")
+    if mode in ("Benchmark","Runtime","Legacy native","Profile"):
+        def extract(value):
+            try: return float(value.split()[0].replace(",",""))
+            except (ValueError,IndexError): return None
+        original,candidate=extract(primary[1]),extract(primary[2])
+        if original is not None or candidate is not None:
+            out["plot"]={"series":[{"label":"Original","value":original,"confirmed":False},{"label":"Candidate","value":candidate,"confirmed":out["confirmed"]}],"caption":primary[0]+" · measured comparison"}
+            out["graph_hint"]="Measured comparison · "+primary[0]
     if mode not in ("Optimization","Legacy native","Benchmark","Runtime","Profile"):
         out["original"]=out["candidate"]=out["change"]=("—","No comparative performance metric")
     return out
