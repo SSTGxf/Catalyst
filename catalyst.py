@@ -123,9 +123,9 @@ def run(argv, cwd, timeout, capture=False):
     start = time.perf_counter_ns()
     # Disk-backed output avoids unbounded RAM consumption from noisy builds.
     with tempfile.TemporaryFile() as out:
-        p = subprocess.run(argv, cwd=cwd, stdin=subprocess.DEVNULL,
-                           stdout=out, stderr=subprocess.STDOUT,
-                           timeout=timeout, check=False, shell=False)
+        from execution import run_contained
+        p = run_contained(argv, cwd=cwd, stdin=subprocess.DEVNULL,
+                           stdout=out, stderr=subprocess.STDOUT, timeout=timeout)
         elapsed = (time.perf_counter_ns() - start) / 1e9
         if p.returncode:
             out.seek(max(0, out.tell() - 8192))

@@ -50,7 +50,7 @@ def workload_signature(trace):
 
 def identity(trace):
     d=trace["device"]
-    return tuple(d[k] for k in ("name","vendor_id","device_id","driver_version","api_version",
+    return (trace.get("backend","vulkan_timestamp_queries"),)+tuple(d[k] for k in ("name","vendor_id","device_id","driver_version","api_version",
                                 "queue_family","timestamp_valid_bits","timestamp_period_ns"))
 
 def stats(values):

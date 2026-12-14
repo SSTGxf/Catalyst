@@ -54,6 +54,8 @@ def configure_search(manifest):
     cache=manifest.get("cache_target_bytes")
     if cache is not None and (type(cache) is not int or not 1<=cache<=2**40):
         raise ValueError("Invalid cache_target_bytes")
+    if type(manifest.setdefault("reprofile_confirmed",False)) is not bool:
+        raise ValueError("reprofile_confirmed must be boolean")
     if type(manifest.setdefault("iterative_refinement",False)) is not bool:
         raise ValueError("iterative_refinement must be boolean")
     if manifest["iterative_refinement"] and strategy!="adaptive":
@@ -198,6 +200,7 @@ class Scheduler:
         self.visited=set()
         self.refinement_parents={}
         self.refinement_count=0
+        self.dynamic_priorities={}
 
     def next(self):
         if not self.pending or len(self.history)>=self.cfg["max_candidates"]:
@@ -213,7 +216,7 @@ class Scheduler:
                     eligible=shallow
             def hotspot(c):
                 from profiling.cpu_cache import priority
-                return sum(self.cfg["site_priorities"].get(site_key(e),0)+
+                return sum(self.dynamic_priorities.get(site_key(e),self.cfg["site_priorities"].get(site_key(e),0))+
                            .25*priority(e.rule,self.cfg.get("cache_target_bytes")) for e in c.edits)/len(c.edits)
             # Begin with a singleton where available. Every third trial is a
             # forced exploration; never let an unmeasured combination inherit a pass.
@@ -292,7 +295,7 @@ class Scheduler:
                     continue
                 options.append((key,Candidate(edits)))
         # Deterministic ordering favors reviewed profiled hotspots.
-        options.sort(key=lambda item:(-max(self.cfg["site_priorities"].get(site_key(e),0) for e in item[1].edits),item[0]))
+        options.sort(key=lambda item:(-max(self.dynamic_priorities.get(site_key(e),self.cfg["site_priorities"].get(site_key(e),0)) for e in item[1].edits),item[0]))
         for key,new in options[:remaining]:
             self.pending.append(new)
             self.refinement_parents[key]=parent

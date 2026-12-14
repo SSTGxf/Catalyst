@@ -720,6 +720,47 @@ class Studio(QMainWindow):
             return
         self.begin_project_import(p,previous)
 
+    def source_workbench(self):
+        if not self.project or self.mode or self.queue_running: return
+        from .source_workbench import files_at,source_at,draft_patch
+        repo=self.project["repo"]
+        try: sha,entries=files_at(repo,self.baseline_input.text().strip() or "HEAD")
+        except (OSError,ValueError,RuntimeError) as exc:
+            QMessageBox.warning(self,"Source unavailable",str(exc)); return
+        dialog=QDialog(self); dialog.setWindowTitle("Source Workbench · "+sha[:12]); dialog.resize(1100,760)
+        layout=QVBoxLayout(dialog)
+        hint=label("Committed source is read-only. Edits are drafts; exporting a patch never modifies the repository and does not imply validation.","muted")
+        hint.setWordWrap(True); layout.addWidget(hint)
+        picker=QComboBox(); picker.addItems(sorted(entries)); layout.addWidget(picker)
+        split=QHBoxLayout(); original=QPlainTextEdit(); original.setReadOnly(True)
+        draft=QPlainTextEdit(); draft.setPlaceholderText("Select a source file")
+        for title,editor in (("Original committed source",original),("Draft changes",draft)):
+            col=QVBoxLayout(); col.addWidget(label(title,"section")); col.addWidget(editor,1); split.addLayout(col,1)
+        layout.addLayout(split,1)
+        current={"path":"","text":""}
+        def open_file(*_):
+            name=picker.currentText()
+            current.update(path="",text="")
+            original.clear(); draft.clear()
+            if not name: return
+            try:
+                value=source_at(repo,entries[name][0])
+                current.update(path=name,text=value); original.setPlainText(value); draft.setPlainText(value)
+            except (OSError,ValueError,RuntimeError) as exc: original.setPlainText(str(exc))
+        def export():
+            try:
+                if not current["path"]: return
+                patch=draft_patch(current["path"],current["text"],draft.toPlainText())
+                if not patch: raise ValueError("No draft changes.")
+                dest=QFileDialog.getSaveFileName(dialog,"Export unverified draft","draft.patch","Patch (*.patch)")[0]
+                if dest: Path(dest).write_text(patch,encoding="utf-8")
+            except (OSError,ValueError) as exc: QMessageBox.warning(dialog,"Draft patch",str(exc))
+        picker.currentIndexChanged.connect(open_file); open_file()
+        row=QHBoxLayout(); row.addStretch()
+        button=QPushButton("Export unverified draft patch"); button.clicked.connect(export); row.addWidget(button)
+        close=QPushButton("Close"); close.clicked.connect(dialog.reject); row.addWidget(close); layout.addLayout(row)
+        dialog.exec()
+
     def browse_github(self):
         if self.mode or self.queue_running: return
         dialog=GitHubDialog(self, self.store)
@@ -789,7 +830,7 @@ class Studio(QMainWindow):
             widget=QWidget()
             layout=QVBoxLayout(widget)
             layout.setContentsMargins(18,14,18,14)
-            layout.setSpacing(12)
+            layout.setSpacing(8)
             layout.addWidget(label(name,"title"))
             description_label=label(description,"muted")
             description_label.setWordWrap(True)
@@ -823,6 +864,9 @@ class Studio(QMainWindow):
         self.github_button=action(github_row,"Connect / browse GitHub",self.browse_github)
         self.github_sync=action(github_row,"Refresh selected GitHub snapshot",self.sync_github)
         projects.addLayout(github_row)
+        self.source_button=action(projects,"Open source workbench",self.source_workbench)
+        self.project_overview=label("Select a project to inspect readiness.","muted"); self.project_overview.setWordWrap(True)
+        projects.addWidget(self.project_overview)
         benches=page("Benchmarks","Benchmark trusted finite application workloads without source code.")
         self.app_baseline=QLineEdit(); self.app_candidate=QLineEdit()
         self.app_baseline.setPlaceholderText("Absolute executable path")
@@ -853,6 +897,7 @@ class Studio(QMainWindow):
         benches.addWidget(self.app_reproduce)
         self.app_start=action(benches,"Run application benchmark",self.benchmark_application)
         self.app_start.setObjectName("primary")
+        benches.addWidget(label("Measured output and previous runs","section"))
         self.app_result=QPlainTextEdit(); self.app_result.setReadOnly(True)
         benches.addWidget(self.app_result,1)
         self.app_history=table(["Baseline","Candidate","Baseline ms","Candidate ms","Speedup","Reproduced"])
@@ -887,6 +932,7 @@ class Studio(QMainWindow):
         self.car_record=action(row,"Record new replay",self.record_runtime)
         self.car_compare=action(row,"Run baseline / comparison",self.compare_runtime)
         runtime.addLayout(row)
+        runtime.addWidget(label("Runtime evidence","section"))
         self.car_result=QPlainTextEdit(); self.car_result.setReadOnly(True); runtime.addWidget(self.car_result,1)
         discovery=page("Discovery","Inspect committed source and review proposed optimization opportunities.")
         self.discovery_detail=table(["Rule / type","Source / blocker","Evidence"])
@@ -899,6 +945,7 @@ class Studio(QMainWindow):
         discovery.addWidget(self.benchmark_input)
         self.compiler_cache=QCheckBox("Use installed ccache / sccache with CMake (review generated plan)")
         discovery.addWidget(self.compiler_cache)
+        discovery.addWidget(label("Dependencies and toolchain","section"))
         self.dependencies_view=QPlainTextEdit(); self.dependencies_view.setReadOnly(True)
         self.dependencies_view.setPlaceholderText("Dependency and toolchain readiness appears after discovery.")
         self.dependencies_view.setMaximumHeight(145)
@@ -935,6 +982,7 @@ class Studio(QMainWindow):
         self.resume_button=action(optimizer,"Resume selected run",lambda:self.optimize(resume=True))
         self.optimizer_button=action(optimizer,"Start Optimization",lambda:self.optimize())
         self.optimizer_button.setObjectName("primary")
+        optimizer.addWidget(label("Experiment queue","section"))
         queue_row=QHBoxLayout()
         self.enqueue_button=action(queue_row,"Queue reviewed project",self.enqueue_project)
         self.queue_start=action(queue_row,"Run queue",self.run_queue)
@@ -952,6 +1000,7 @@ class Studio(QMainWindow):
         self.stop_button=action(live,"Stop after current candidate",self.request_stop)
         live.addWidget(self.log,1)
         validation=page("Validation","Inspect actual candidate decisions and test evidence.")
+        validation.addWidget(label("Independent validation and confirmation","section"))
         self.validation_table=table(["Candidate","Configured tests","Initial","Confirmation","Finalist","Visual parity","Decision"])
         validation.addWidget(self.validation_table,1)
         patch=page("Patch Review","Inspect exported reviewable changes; nothing is applied automatically.")
@@ -965,6 +1014,7 @@ class Studio(QMainWindow):
         self.export_patch_button=action(patch,"Export selected verified patch",self.export_patch)
         self.publish_button=action(patch,"Publish candidate to new GitHub branch / PR",self.publish_candidate)
         history=page("Experiment Log","Browse measured candidate results and earlier runs.")
+        history.addWidget(label("Candidate history for selected run","section"))
         self.history_detail=table(["#","Configuration","Change","Result (ms)","Δ vs. baseline","Validation","Status"])
         self.history_detail.cellClicked.connect(self.choose_candidate)
         history.addWidget(self.history_detail,1)
@@ -972,10 +1022,12 @@ class Studio(QMainWindow):
         action(history,"Export completed JSON report",self.export_report)
         action(history,"Open run folder",self.open_folder)
         hardware=page("Hardware","Live CPU and RAM readings; adapter inventory where available.")
+        hardware.addWidget(label("Measured utilization and adapter inventory","section"))
         self.hardware_detail=table(["Component","Reading","Utilization"])
         hardware.addWidget(self.hardware_detail,1)
         action(hardware,"Refresh adapter inventory",self.refresh_inventory)
         settings=page("Settings","Configure local toolchain executable paths.")
+        settings.addWidget(label("Toolchain overrides · optional","section"))
         form=QFormLayout()
         self.setting_fields={}
         for key,title in (("CATALYST_GIT","Git executable"),("CATALYST_CMAKE","CMake executable"),("CATALYST_PYTHON","Target Python executable")):
@@ -1051,6 +1103,7 @@ class Studio(QMainWindow):
     def refresh_page_context(self):
         p=self.project or {}
         self.dashboard_project.setText("Project: "+p.get("name","No project selected"))
+        self.project_overview.setText("Revision: "+str(p.get("baseline","Not pinned"))+" · Branch: "+str(p.get("github_branch","Local"))+" · "+("Reviewed configuration ready" if p.get("config") and p.get("mutations") else "Review workload and mutation configuration"))
         for context in self.context_labels.values():
             context.setText("Workspace: "+p.get("name","No project selected"))
         fill(self.project_table,[(x["name"],(x.get("source_kind","git")+": "+x.get("source",x["repo"])),x.get("config",""),x.get("mutations","")) for x in self.projects])
@@ -1077,6 +1130,7 @@ class Studio(QMainWindow):
         self.car_compare.setEnabled(not busy and not self.queue_running and os.name=="nt")
         self.edit_button.setEnabled(bool(self.project) and not busy and not self.queue_running)
         self.open_button.setEnabled(bool(self.project) and not busy and not self.queue_running)
+        self.source_button.setEnabled(bool(self.project) and not busy and not self.queue_running)
         self.discovery_button.setEnabled(bool(self.project) and not busy and not self.queue_running)
         self.optimizer_button.setEnabled(bool(self.project) and not busy and not self.queue_running)
         self.review_button.setEnabled(bool(self.project) and not busy and not self.queue_running)

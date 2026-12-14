@@ -16,8 +16,11 @@ def integer(v,lo,hi,name):
     return v
 
 def parse_trace(obj,expected_device,min_dispatches=1,warmups_per_group=0):
-    if not isinstance(obj,dict) or obj.get("schema")!="catalyst.vulkan.dispatch.v1":
+    if not isinstance(obj,dict) or obj.get("schema") not in ("catalyst.vulkan.dispatch.v1","catalyst.gpu.dispatch.v1"):
         raise ValueError("Unsupported GPU trace schema")
+    backend="vulkan" if obj["schema"]=="catalyst.vulkan.dispatch.v1" else obj.get("backend")
+    if backend not in ("vulkan","d3d11","d3d12","cuda","opencl","metal"):
+        raise ValueError("Unknown GPU timestamp backend")
     device=obj.get("device")
     if not isinstance(device,dict) or device.get("name")!=expected_device:
         raise ValueError("Vulkan device identity mismatch")
@@ -84,7 +87,7 @@ def parse_trace(obj,expected_device,min_dispatches=1,warmups_per_group=0):
                        "distribution":describe_distribution(values),
                        "share_of_interval_sum":sum(values)/total,"relative_mad":statistics.median(abs(x-med) for x in values)/med})
     ranked.sort(key=lambda r:-r["sum_ns"])
-    return {"status":"ok","backend":"vulkan_timestamp_queries","device":device,
+    return {"status":"ok","backend":"vulkan_timestamp_queries" if backend=="vulkan" else backend+"_timestamp_queries","device":device,
             "dispatch_count":len(rows),"measured_dispatch_count":len(measured),"warmup_dispatch_count":len(rows)-len(measured),
             "dispatches":rows,"ranked_dispatches":ranked,"interval_sum_ns":total,
             "limitations":["Application-produced timestamp intervals are not independent instrumentation.",
@@ -117,6 +120,8 @@ def collect_dispatch(cfg,cwd,timeout):
         def reject(value):
             raise ValueError("Nonfinite trace constant: "+value)
         result=parse_trace(json.loads(raw,object_pairs_hook=unique,parse_constant=reject),cfg["expected_device"],cfg["min_dispatches"],cfg.get("warmups_per_group",0))
+        if cfg.get("expected_backend") and result["backend"]!=cfg["expected_backend"]+"_timestamp_queries":
+            raise ValueError("GPU backend identity mismatch")
         for key in ("vendor_id","device_id","driver_version","api_version"):
             if "expected_"+key in cfg and result["device"][key]!=cfg["expected_"+key]:
                 raise ValueError("Unexpected Vulkan "+key)

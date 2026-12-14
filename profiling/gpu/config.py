@@ -33,14 +33,16 @@ def configure_gpu(cfg, command):
             raise ValueError("Invalid GPU min_samples")
     if "dispatch" in cfg:
         d=cfg["dispatch"]
-        if not isinstance(d,dict) or set(d)-{"command","expected_device","min_dispatches","warmups_per_group","expected_vendor_id","expected_device_id","expected_driver_version","expected_api_version"}:
-            raise ValueError("Invalid Vulkan dispatch configuration")
+        if not isinstance(d,dict) or set(d)-{"command","expected_device","min_dispatches","warmups_per_group","expected_vendor_id","expected_device_id","expected_driver_version","expected_api_version","expected_backend"}:
+            raise ValueError("Invalid GPU dispatch configuration")
         command(d.get("command"))
         if not any("{gpu_trace}" in a for a in d["command"]):
             raise ValueError("Dispatch command must use {gpu_trace} output path")
         device=d.get("expected_device")
         if not isinstance(device,str) or not device.strip():
             raise ValueError("Dispatch capture requires an expected Vulkan device name")
+        if "expected_backend" in d and d["expected_backend"] not in ("vulkan","d3d11","d3d12","cuda","opencl","metal"):
+            raise ValueError("Invalid expected GPU timestamp backend")
         n=d.setdefault("min_dispatches",1)
         if type(n) is not int or not 1<=n<=100000:
             raise ValueError("Invalid minimum dispatch count")

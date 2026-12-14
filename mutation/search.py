@@ -31,7 +31,7 @@ def configure_timing_policy(manifest):
 
 def load_manifest(path):
     data = json.loads(Path(path).read_text(encoding="utf-8"))
-    if not isinstance(data, dict) or set(data) - {"files", "rules", "max_candidates", "max_relative_mad", "min_win_fraction", "max_changes", "strategy", "seed", "pool_size", "domains", "exclude_combinations", "baseline_retries", "measurement_retries", "objectives", "primary_weight", "history", "max_experiments", "max_wall_seconds", "site_priorities", "progressive_depth", "finalists", "consolidate", "max_baseline_drift_percent", "adaptive_sampling", "expected_baseline", "iterative_refinement", "cache_target_bytes", "parent_confirmation"}:
+    if not isinstance(data, dict) or set(data) - {"files", "rules", "max_candidates", "max_relative_mad", "min_win_fraction", "max_changes", "strategy", "seed", "pool_size", "domains", "exclude_combinations", "baseline_retries", "measurement_retries", "objectives", "primary_weight", "history", "max_experiments", "max_wall_seconds", "site_priorities", "progressive_depth", "finalists", "consolidate", "max_baseline_drift_percent", "adaptive_sampling", "expected_baseline", "iterative_refinement", "cache_target_bytes", "parent_confirmation", "reprofile_confirmed"}:
         raise ValueError("Invalid mutation manifest")
     files = data.get("files")
     if not isinstance(files, list) or not files or len(files) > 100 or any(
@@ -135,6 +135,8 @@ def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=N
         raise ValueError("Mutation search requires at least five timing samples")
     # Profiling passes are independent of the mutation timing experiment.
     cfg = copy.deepcopy(cfg)
+    profile_argv=cfg.get("profiling",{}).get("command",cfg["benchmark"])
+    can_reprofile=bool(manifest["reprofile_confirmed"] and not gpu and len(profile_argv)>=2 and profile_argv[0]=="{python}" and (not profile_argv[1].startswith("-") or profile_argv[1]=="-m" and len(profile_argv)>2))
     cfg["profiling"] = {"gpu":copy.deepcopy(gpu)} if gpu else {}
     output = Path(output).resolve()
     output.mkdir(parents=True, exist_ok=False)
@@ -368,6 +370,20 @@ def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=N
             except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
                 row["decision"] = "experiment_failed"
                 row["error"] = str(exc)[-8192:]
+            if row["decision"]=="review_required" and can_reprofile and not stop_requested() and budget_available(2):
+                experiment_count+=1
+                stage(name+" · independent hotspot re-profile")
+                try:
+                    from integration.refinement import remaining_priorities
+                    profile_cfg=copy.deepcopy(cfg)
+                    profile_cfg["profiling"]={"python":True,"command":profile_argv}
+                    evidence=experiment(str(clone),profile_cfg,candidate,None)
+                    if evidence.get("configured_tests_passed") is not True or evidence.get("benchmark_status")!="completed": raise ValueError("Profile workload did not validate")
+                    priorities=remaining_priorities(evidence,candidate,space.groups,sources,variant.materialize(sources))
+                    scheduler.dynamic_priorities=priorities
+                    row["refinement_profile"]={"status":"measured","priorities":priorities,"evidence":evidence}
+                except (OSError,ValueError,RuntimeError,KeyError,TypeError,subprocess.TimeoutExpired) as exc:
+                    row["refinement_profile"]={"status":"unavailable","error":str(exc)[-4096:]}
             scheduler.observe(variant,row)
             records.append(row)
             # Checkpoint each completed candidate, including failures.

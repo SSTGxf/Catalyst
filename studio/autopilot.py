@@ -11,6 +11,10 @@ PRESETS = {
     "Balanced": (18, 80, 3600, True),
     "Maximum": (48, 180, 14400, True),
     "Evolution": (48, 200, 14400, True),
+    "Hardware Targeted": (24, 100, 7200, True),
+    "Compatibility": (12, 60, 3600, False),
+    "Efficiency": (24, 100, 7200, True),
+    "Custom": None,
 }
 
 def apply_preset(manifest, name, store, project_id, environment_key=""):
@@ -32,6 +36,14 @@ def apply_preset(manifest, name, store, project_id, environment_key=""):
             result["iterative_refinement"]=True
             result["parent_confirmation"]=True
         result["adaptive_sampling"]=True
+    if name=="Evolution": result["reprofile_confirmed"]=True
+    if name=="Compatibility":
+        # Single reviewed changes, no composition or parent assumptions.
+        result.update(max_changes=1,iterative_refinement=False,parent_confirmation=False,consolidate=False)
+    if name=="Efficiency" and not result.get("objectives"):
+        raise ValueError("Efficiency requires a reviewed secondary resource objective.")
+    if name=="Hardware Targeted" and not (result.get("site_priorities") or result.get("cache_target_bytes") or result.get("objectives")):
+        raise ValueError("Hardware Targeted requires reviewed hardware-specific site priorities, cache target or objectives.")
     if environment_key:
         if len(environment_key)>256: raise ValueError("Memory identity exceeds 256 characters")
         result["history"]={"path":str((Path(store)/"knowledge"/(project_id+".sqlite")).resolve()),
