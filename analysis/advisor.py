@@ -30,6 +30,11 @@ def analyze(summary, telemetry=None, python=None, windows=None):
             findings.append({"category": "function_hotspot", "priority": "high",
                              "evidence": {k: row[k] for k in ("file", "line", "function", "self_seconds", "self_share", "calls")},
                              "recommendation": "Inspect algorithmic complexity, repeated work and allocation patterns; validate any proposed change against baseline."})
+            share=row["self_share"]
+            if 0<share<1:
+                findings.append({"category":"theoretical_hotspot_ceiling","priority":"info",
+                    "evidence":{"function":row["function"],"self_share":share,"idealized_speedup_ratio":1/(1-share)},
+                    "recommendation":"Idealized Amdahl bound if this measured self-time vanished and everything else remained fixed; not a predicted or guaranteed speedup."})
     if windows:
         attribution = windows.get("attribution", {})
         if attribution.get("status") == "ok":

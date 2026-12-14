@@ -516,6 +516,7 @@ class Studio(QMainWindow):
         self.result_log_button=QPushButton("View engine output")
         self.result_log_button.clicked.connect(self.view_result_log)
         actions.addWidget(self.result_log_button)
+        self.pr_button=QPushButton("PR status"); self.pr_button.clicked.connect(self.check_pr); actions.addWidget(self.pr_button)
         sl.addLayout(actions)
         left.addWidget(selected_panel)
         main.addLayout(quick)
@@ -619,6 +620,7 @@ class Studio(QMainWindow):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh)
         self.timer.start(1500)
+        self.watch_timer=QTimer(self); self.watch_timer.timeout.connect(self.poll_remote); self.watch_timer.start(300000)
         self.refresh()
         configure_engine(self.inventory, ["--inventory"])
         self.inventory.start()
@@ -669,6 +671,8 @@ class Studio(QMainWindow):
             return
         self.project=self.projects[index] if 0<=index<len(self.projects) else None
         self.use_profile.setChecked(False)
+        self.remote_watch.setChecked(False)
+        self.remote_status.setText((self.project or {}).get("remote_status","Remote status not checked"))
         self.combo.blockSignals(True)
         self.combo.setCurrentIndex(index)
         self.combo.blockSignals(False)
@@ -684,6 +688,7 @@ class Studio(QMainWindow):
             self.discovery=read_json(discovery_root/"latest.json",{}) or {}
             plans=sorted(discovery_root.glob("*/discovery.json"), key=lambda p:p.stat().st_mtime)
             self.active_plan=plans[-1].parent if plans else None
+        self.baseline_input.setText(self.discovery.get("baseline","HEAD"))
         self.render_discovery()
         self.refresh()
         self.refresh_page_context()
@@ -851,6 +856,11 @@ class Studio(QMainWindow):
             b.clicked.connect(handler)
             layout.addWidget(b)
             return b
+        def columns(parent,left_title,right_title):
+            row=QHBoxLayout(); row.setSpacing(10)
+            a,al=panel(left_title); b,bl=panel(right_title)
+            row.addWidget(a,3); row.addWidget(b,2); parent.addLayout(row,1)
+            return al,bl
         projects=page("Projects","Import local repositories and manage reviewed experiment settings.")
         self.project_table=table(["Project","Source / type","Experiment configuration","Mutation configuration"])
         self.project_table.cellClicked.connect(lambda row,col:self.combo.setCurrentIndex(row))
@@ -867,7 +877,12 @@ class Studio(QMainWindow):
         self.source_button=action(projects,"Open source workbench",self.source_workbench)
         self.project_overview=label("Select a project to inspect readiness.","muted"); self.project_overview.setWordWrap(True)
         projects.addWidget(self.project_overview)
-        benches=page("Benchmarks","Benchmark trusted finite application workloads without source code.")
+        self.remote_button=action(projects,"Check remote revision",self.check_remote)
+        self.remote_watch=QCheckBox("Watch selected GitHub branch while Studio is open (read-only)")
+        projects.addWidget(self.remote_watch)
+        self.remote_status=label("Remote status not checked","muted"); self.remote_status.setWordWrap(True); projects.addWidget(self.remote_status)
+        bench_page=page("Benchmarks","Benchmark trusted finite application workloads without source code.")
+        benches,bench_results=columns(bench_page,"Workload configuration","Measured evidence")
         self.app_baseline=QLineEdit(); self.app_candidate=QLineEdit()
         self.app_baseline.setPlaceholderText("Absolute executable path")
         self.app_candidate.setPlaceholderText("Optional second version")
@@ -897,15 +912,16 @@ class Studio(QMainWindow):
         benches.addWidget(self.app_reproduce)
         self.app_start=action(benches,"Run application benchmark",self.benchmark_application)
         self.app_start.setObjectName("primary")
-        benches.addWidget(label("Measured output and previous runs","section"))
+        bench_results.addWidget(label("Output and previous runs","section"))
         self.app_result=QPlainTextEdit(); self.app_result.setReadOnly(True)
-        benches.addWidget(self.app_result,1)
+        bench_results.addWidget(self.app_result,1)
         self.app_history=table(["Baseline","Candidate","Baseline ms","Candidate ms","Speedup","Reproduced"])
         self.app_history.cellClicked.connect(self.open_benchmark_history)
-        benches.addWidget(self.app_history,1)
-        h=QHBoxLayout(); action(h,"Refresh history",self.refresh_benchmark_history); action(h,"Export history CSV",self.export_benchmark_history); benches.addLayout(h)
+        bench_results.addWidget(self.app_history,1)
+        h=QHBoxLayout(); action(h,"Refresh history",self.refresh_benchmark_history); action(h,"Export CSV",self.export_benchmark_history); bench_results.addLayout(h)
         self.refresh_benchmark_history()
-        runtime=page("Runtime","Record a finite foreground Windows game workload, then replay and compare builds.")
+        runtime_page=page("Runtime","Record a finite foreground Windows game workload, then replay and compare builds.")
+        runtime,runtime_results=columns(runtime_page,"Replay configuration","Runtime evidence")
         self.car_base=QLineEdit(); self.car_candidate=QLineEdit(); self.car_pm=QLineEdit(); self.car_plan=QLineEdit()
         if (ROOT/"PresentMon.exe").is_file(): self.car_pm.setText(str(ROOT/"PresentMon.exe"))
         for field,title in ((self.car_base,"Original game EXE"),(self.car_candidate,"Optional modified game EXE"),(self.car_pm,"PresentMon EXE"),(self.car_plan,"Replay JSON (existing for comparison)")):
@@ -932,11 +948,11 @@ class Studio(QMainWindow):
         self.car_record=action(row,"Record new replay",self.record_runtime)
         self.car_compare=action(row,"Run baseline / comparison",self.compare_runtime)
         runtime.addLayout(row)
-        runtime.addWidget(label("Runtime evidence","section"))
-        self.car_result=QPlainTextEdit(); self.car_result.setReadOnly(True); runtime.addWidget(self.car_result,1)
-        discovery=page("Discovery","Inspect committed source and review proposed optimization opportunities.")
+        self.car_result=QPlainTextEdit(); self.car_result.setReadOnly(True); runtime_results.addWidget(self.car_result,1)
+        discovery_page=page("Discovery","Inspect committed source and review proposed optimization opportunities.")
+        findings,discovery=columns(discovery_page,"Discovered opportunities","Reviewed workload")
         self.discovery_detail=table(["Rule / type","Source / blocker","Evidence"])
-        discovery.addWidget(self.discovery_detail,1)
+        findings.addWidget(self.discovery_detail,1)
         self.build_choice=QComboBox()
         self.build_choice.addItems(["Auto-detect","cmake","python","cargo","msbuild","make"])
         discovery.addWidget(self.build_choice)
@@ -945,11 +961,11 @@ class Studio(QMainWindow):
         discovery.addWidget(self.benchmark_input)
         self.compiler_cache=QCheckBox("Use installed ccache / sccache with CMake (review generated plan)")
         discovery.addWidget(self.compiler_cache)
-        discovery.addWidget(label("Dependencies and toolchain","section"))
+        findings.addWidget(label("Dependencies and toolchain","section"))
         self.dependencies_view=QPlainTextEdit(); self.dependencies_view.setReadOnly(True)
         self.dependencies_view.setPlaceholderText("Dependency and toolchain readiness appears after discovery.")
         self.dependencies_view.setMaximumHeight(145)
-        discovery.addWidget(self.dependencies_view)
+        findings.addWidget(self.dependencies_view)
         self.use_saved_config=QCheckBox("Use existing reviewed experiment instead of automatic plan")
         discovery.addWidget(self.use_saved_config)
         self.discovery_button=action(discovery,"Scan committed project",self.discover)
@@ -961,7 +977,8 @@ class Studio(QMainWindow):
         self.discovery_path=label("No discovery report yet.","muted")
         self.discovery_path.setWordWrap(True)
         discovery.addWidget(self.discovery_path)
-        optimizer=page("Optimizer","Run the real Catalyst search using reviewed configurations.")
+        optimizer_page=page("Optimizer","Run the real Catalyst search using reviewed configurations.")
+        optimizer,optimizer_results=columns(optimizer_page,"AutoPilot configuration","Queue and progression")
         self.optimizer_info=label("")
         self.optimizer_info.setWordWrap(True)
         optimizer.addWidget(self.optimizer_info)
@@ -982,16 +999,16 @@ class Studio(QMainWindow):
         self.resume_button=action(optimizer,"Resume selected run",lambda:self.optimize(resume=True))
         self.optimizer_button=action(optimizer,"Start Optimization",lambda:self.optimize())
         self.optimizer_button.setObjectName("primary")
-        optimizer.addWidget(label("Experiment queue","section"))
+        optimizer_results.addWidget(label("Experiment queue","section"))
         queue_row=QHBoxLayout()
         self.enqueue_button=action(queue_row,"Queue reviewed project",self.enqueue_project)
         self.queue_start=action(queue_row,"Run queue",self.run_queue)
         self.queue_clear=action(queue_row,"Clear queue",self.clear_queue)
-        optimizer.addLayout(queue_row)
+        optimizer_results.addLayout(queue_row)
         self.queue_info=label("Queue empty","muted"); self.queue_info.setWordWrap(True)
-        optimizer.addWidget(self.queue_info)
+        optimizer_results.addWidget(self.queue_info)
         self.optimizer_plot=Plot()
-        optimizer.addWidget(self.optimizer_plot,1)
+        optimizer_results.addWidget(self.optimizer_plot,1)
         live=page("Live Monitor","Engine output and completed candidate progress.")
         self.live_status=label("Engine ready")
         live.addWidget(self.live_status)
@@ -1038,6 +1055,7 @@ class Studio(QMainWindow):
             self.setting_fields[key]=field
         settings.addLayout(form)
         action(settings,"Save settings",self.save_settings)
+        self.release_button=action(settings,"Check official release",self.check_release)
         self.settings_status=label("Storage: "+str(self.store),"muted")
         self.settings_status.setWordWrap(True)
         settings.addWidget(self.settings_status)
@@ -1132,6 +1150,9 @@ class Studio(QMainWindow):
         self.edit_button.setEnabled(bool(self.project) and not busy and not self.queue_running)
         self.open_button.setEnabled(bool(self.project) and not busy and not self.queue_running)
         self.source_button.setEnabled(bool(self.project) and not busy and not self.queue_running)
+        can_remote=bool(self.project and self.project.get("github_auth") and self.project.get("github_branch")) and not busy and not self.queue_running
+        self.remote_button.setEnabled(can_remote); self.remote_watch.setEnabled(can_remote)
+        self.release_button.setEnabled(not busy and not self.queue_running)
         self.compare_reports_button.setEnabled(not busy and not self.queue_running)
         self.discovery_button.setEnabled(bool(self.project) and not busy and not self.queue_running)
         self.optimizer_button.setEnabled(bool(self.project) and not busy and not self.queue_running)
@@ -1261,6 +1282,7 @@ class Studio(QMainWindow):
     def show_result(self):
         entry=self.selected_result()
         self.result_report_button.setEnabled(bool(entry and entry.get("path")))
+        self.pr_button.setEnabled(bool(entry and entry.get("mode")=="Publish" and not self.mode))
         self.result_log_button.setEnabled(bool(entry and (entry.get("log") or
             (self.active_result and entry["id"]==self.active_result["id"]) or
             (entry["mode"]=="Optimization" and entry.get("path") and
@@ -1526,6 +1548,32 @@ class Studio(QMainWindow):
             self.status.setText("● Stop requested — finishing current candidate")
             self.refresh_page_state()
 
+    def poll_remote(self):
+        if self.remote_watch.isChecked() and not self.mode and not self.queue_running: self.check_remote()
+
+    def check_remote(self):
+        p=self.project or {}
+        if self.mode or self.queue_running or not p.get("github_auth") or not p.get("github_branch"): return
+        root=self.store/"repository-checks"/uuid.uuid4().hex; root.mkdir(parents=True)
+        self.remote_report=root/"report.json"
+        self.launch("Repository",["--github-status",p["source"],p["github_branch"],p.get("import_baseline",""),"--report",str(self.remote_report)])
+
+    def check_release(self):
+        if self.mode or self.queue_running: return
+        root=self.store/"release-checks"/uuid.uuid4().hex; root.mkdir(parents=True)
+        self.navigate("Live Monitor")
+        self.launch("Release",["--check-release","--report",str(root/"report.json")])
+
+    def check_pr(self):
+        entry=self.selected_result()
+        if self.mode or self.queue_running or not entry or entry.get("mode")!="Publish": return
+        report=read_json(entry.get("path",""),{}) or {}
+        url=report.get("pull_request")
+        if not url:
+            QMessageBox.information(self,"PR status","No pull request was created for this publication."); return
+        root=self.store/"pr-checks"/uuid.uuid4().hex; root.mkdir(parents=True)
+        self.launch("PR Status",["--github-pr",url,"--report",str(root/"report.json")])
+
     def compare_saved_reports(self):
         if self.mode or self.queue_running: return
         original=QFileDialog.getOpenFileName(self,"Select earlier validated baseline or optimization report",str(self.store),"JSON (*.json)")[0]
@@ -1742,6 +1790,10 @@ class Studio(QMainWindow):
         if self.mode=="Benchmark":
             self.refresh_benchmark_history()
             self.app_result.setPlainText(("Report: "+str(self.app_report)+"\n"+self.app_report.read_text(encoding="utf-8")) if code==0 and self.app_report.is_file() else self.log.toPlainText())
+        if self.mode=="Repository" and self.project:
+            remote=read_json(self.remote_report,{}) or {}
+            text=("Remote branch: "+remote.get("status","unknown")+" · "+str(remote.get("remote_commit",""))[:12]) if code==0 else "Remote check failed — see engine output"
+            self.project["remote_status"]=text; self.remote_status.setText(text); self.save_projects()
         if self.mode=="Profile" and code==0 and self.project:
             evidence=read_json(self.profile_report,{}) or {}
             sha=evidence.get("revisions",{}).get("baseline",{}).get("commit")

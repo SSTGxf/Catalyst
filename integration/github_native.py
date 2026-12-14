@@ -151,3 +151,30 @@ def git_auth_environment(env):
     for i,(key,value) in enumerate(settings):
         env["GIT_CONFIG_KEY_"+str(i)]=key; env["GIT_CONFIG_VALUE_"+str(i)]=value
     return access,encoded
+
+def repository_status(repository,branch,local_commit):
+    from urllib.parse import quote
+    from .project_import import github_url
+    slug=github_url(repository).removeprefix("https://github.com/").removesuffix(".git")
+    if not isinstance(branch,str) or not branch or len(branch)>1024: raise ValueError("Missing branch")
+    obj=api("/repos/"+slug+"/branches/"+quote(branch,safe=""))
+    sha=obj.get("commit",{}).get("sha","")
+    if not re.fullmatch(r"[a-f0-9]{40}",sha): raise ValueError("GitHub did not return a branch commit")
+    return {"mode":"repository_status","status":"current" if sha==local_commit else "remote_changed",
+            "repository":slug,"branch":branch,"local_commit":local_commit,"remote_commit":sha}
+
+def pull_status(url):
+    parts=urlsplit(url)
+    if parts.scheme!="https" or parts.netloc!="github.com" or parts.query or parts.fragment:
+        raise ValueError("Expected a GitHub pull request URL")
+    m=re.fullmatch(r"/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)/?",parts.path)
+    if not m: raise ValueError("Invalid GitHub pull request URL")
+    obj=api("/repos/"+m[1]+"/pulls/"+m[2])
+    return {"mode":"pull_status","status":"merged" if obj.get("merged") else obj.get("state","unknown"),
+            "pull_request":url,"draft":obj.get("draft"),"mergeable":obj.get("mergeable"),
+            "updated_at":obj.get("updated_at"),"base":obj.get("base",{}).get("ref"),"head":obj.get("head",{}).get("ref")}
+
+def latest_release():
+    obj,_=request(API+"/repos/SSTGxf/Catalyst/releases/latest")
+    return {"mode":"release_check","status":"release_found","tag":obj.get("tag_name"),"published_at":obj.get("published_at"),
+            "release_url":obj.get("html_url"),"note":"Review the official release and checksum. No automatic installation."}

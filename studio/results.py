@@ -6,7 +6,7 @@ from pathlib import Path
 from .model import read_json, load_run, number, visual_parity
 from .native_results import summarize
 
-MODES = ("Optimization", "Benchmark", "Runtime", "Discovery", "Profile", "Import", "Publish", "Comparison", "Legacy native")
+MODES = ("Optimization", "Benchmark", "Runtime", "Discovery", "Profile", "Import", "Publish", "Comparison", "Repository", "PR Status", "Release", "Legacy native")
 
 def save(store, entry):
     root = Path(store)/"dashboard-runs"
@@ -72,6 +72,8 @@ def history(store, projects=(), active=None):
     for p in (store/"imports").glob("*/import.json"): add(p,"Import")
     for p in (store/"publications").glob("*/report.json"): add(p,"Publish")
     for p in (store/"comparisons").glob("*/report.json"): add(p,"Comparison")
+    for folder,mode in (("repository-checks","Repository"),("pr-checks","PR Status"),("release-checks","Release")):
+        for p in (store/folder).glob("*/report.json"): add(p,mode)
     for p in (store/"profiles").glob("*/*/report.json"): add(p,"Profile",names.get(p.parent.parent.name,""))
     return sorted(entries,key=lambda r:r.get("timestamp",0),reverse=True)
 
@@ -172,6 +174,13 @@ def details(entry):
             row("Average observed CPU cores",telemetry.get("average_observed_cpu_cores"),note=str(telemetry.get("status","")))
         for finding in rev.get("analysis",{}).get("findings",[]):
             row(str(finding.get("category","Finding")),note=str(finding.get("recommendation","")))
+    elif mode=="Repository" and r:
+        row("Remote branch",note=str(r.get("status"))+" · "+str(r.get("remote_commit","")))
+        row("Imported revision",note=str(r.get("local_commit","")))
+    elif mode=="PR Status" and r:
+        row("Pull request",note=str(r.get("status"))+" · "+str(r.get("pull_request","")))
+    elif mode=="Release" and r:
+        row("Official release",note=str(r.get("tag",""))+" · "+str(r.get("release_url","")))
     elif mode=="Comparison" and r:
         row(str(r.get("metric","Historical baseline")),r.get("baseline_ms"),r.get("candidate_ms"),r.get("change_percent"),
             str(r.get("signal",""))+" · positive change means slower","ms")

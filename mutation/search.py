@@ -114,8 +114,6 @@ def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=N
     configure_objectives(manifest)
     history_cfg=configure_history(manifest)
     validate_sources(manifest,cfg)
-    if "cmake_pgo" in manifest["rules"] and "pgo" not in cfg:
-        raise ValueError("PGO mutation requires an explicit reviewed two-pass build recipe")
     start=time.monotonic()
     experiment_count=0
     retries=manifest.get("measurement_retries",0)
@@ -193,14 +191,15 @@ def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=N
                 raise ValueError("Mutation source allowlist exceeds 64 MiB")
             sources[path]=data
         space=ParameterSpace(sources,manifest)
-        if "pgo" in cfg and any(e.rule.startswith("cmake_pgo_") and e.path!=cfg["pgo"]["switch_file"] for group in space.groups for e in group):
-            raise ValueError("PGO candidate must match the reviewed switch file")
+        pgo_edits=[e for group in space.groups for e in group if e.rule.startswith("cmake_pgo_")]
+        if pgo_edits and ("pgo" not in cfg or any(e.path!=cfg["pgo"]["switch_file"] for e in pgo_edits)):
+            raise ValueError("PGO candidate requires the reviewed two-pass build recipe and matching switch file")
         if not space.groups:
             raise ValueError("No eligible mutation sites in selected baseline. Scan and review a fresh plan.")
         scheduler=Scheduler(space)
         if any(e.rule.startswith("glsl_lds_padding_") for group in space.groups for e in group) and not (gpu and "biocompute_tune" in gpu):
             raise ValueError("Marker-free GEMM padding requires the native BioCompute tune GPU objective")
-        if not (gpu and ("dispatch" in gpu or "biocompute" in gpu or "frames" in gpu or "biocompute_tune" in gpu)) and any(e.rule.startswith(("glsl_define_","hlsl_define_","glsl_lds_padding_")) for group in space.groups for e in group):
+        if not (gpu and ("dispatch" in gpu or "biocompute" in gpu or "frames" in gpu or "biocompute_tune" in gpu)) and any(e.rule.startswith(("glsl_define_","hlsl_define_","glsl_lds_padding_")) or PurePosixPath(e.path).suffix.lower() in (".glsl",".comp",".vert",".frag",".hlsl",".hlsli") for group in space.groups for e in group):
             raise ValueError("Shader mutations require GPU objective and correctness tests")
         plan={"space":space.describe(),"strategy":scheduler.strategy,"seed":manifest["seed"],"pool_count":scheduler.pool_count,
               "candidate_budget":manifest["max_candidates"],"host":host_profile(),"max_experiments":max_experiments,"max_wall_seconds":wall_limit}

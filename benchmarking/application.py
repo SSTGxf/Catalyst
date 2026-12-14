@@ -39,7 +39,8 @@ def timed(target, timeout, metric=None):
     # No shell, no pipe buffering deadlocks; measure launch through exit.
     with tempfile.TemporaryFile() as log:
         start=time.perf_counter()
-        proc=subprocess.run(target["argv"],cwd=target["cwd"],stdin=subprocess.DEVNULL,
+        from execution import run_contained
+        proc=run_contained(target["argv"],cwd=target["cwd"],stdin=subprocess.DEVNULL,
                             stdout=log,stderr=subprocess.STDOUT,timeout=timeout)
         elapsed=time.perf_counter()-start
         if proc.returncode:

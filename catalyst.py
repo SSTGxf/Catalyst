@@ -349,6 +349,9 @@ def main():
     parser.add_argument("--runtime-frames", help="New screenshot output directory")
     parser.add_argument("--app-benchmark", help="Trusted application benchmark JSON (no Git required)")
     parser.add_argument("--compare-reports",nargs=2,metavar=("ORIGINAL","NEW"),help="Compare saved validated baseline evidence")
+    parser.add_argument("--github-status",nargs=3,metavar=("REPOSITORY","BRANCH","LOCAL_COMMIT"))
+    parser.add_argument("--github-pr")
+    parser.add_argument("--check-release",action="store_true")
     parser.add_argument("--publish-run", help="Publish one final verified patch from a Studio run to a NEW GitHub branch and PR")
     parser.add_argument("--publish-candidate")
     parser.add_argument("--publish-repository")
@@ -389,6 +392,19 @@ def main():
         os.environ["CATALYST_CMAKE"] = args.cmake
     if args.python:
         os.environ["CATALYST_PYTHON"] = args.python
+    if any((args.github_status,args.github_pr,args.check_release)):
+        if sum(bool(x) for x in (args.github_status,args.github_pr,args.check_release))!=1 or not args.report or any((args.repo,args.config,args.mutations,args.discover,args.import_source,args.doctor,args.app_benchmark,args.publish_run,args.compare_reports,args.runtime_record,args.runtime_replay,args.runtime_compare)):
+            parser.error("Choose one workspace operation and a new report path")
+        try:
+            from integration import github_native
+            if Path(args.report).exists(): raise ValueError("Report already exists")
+            if args.github_status: result=github_native.repository_status(*args.github_status)
+            elif args.github_pr: result=github_native.pull_status(args.github_pr)
+            else: result=github_native.latest_release()
+            with Path(args.report).open("x",encoding="utf-8") as out: json.dump(result,out,indent=2,allow_nan=False)
+            print(json.dumps(result,indent=2)); return 0
+        except (OSError,ValueError,RuntimeError,KeyError,TypeError,subprocess.SubprocessError) as exc:
+            print("Workspace operation failed: "+str(exc),file=sys.stderr); return 1
     if args.compare_reports:
         if not args.report or any((args.repo,args.config,args.mutations,args.discover,args.import_source,args.doctor,args.app_benchmark,args.publish_run,args.runtime_record,args.runtime_replay,args.runtime_compare)):
             parser.error("Historical comparison requires two reports and new output report only")
