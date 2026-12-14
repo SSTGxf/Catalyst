@@ -89,7 +89,7 @@ def hints(path,source):
                 break
     return result[:40]
 
-def discover(repo,baseline="HEAD",benchmark=None,build_system=None,compiler_cache=False,profile=None):
+def discover(repo,baseline="HEAD",benchmark=None,build_system=None,compiler_cache=False,profile=None,experiment_config=None):
     repo=Path(repo).expanduser().resolve()
     if not repo.is_dir():
         raise ValueError("Discovery requires a local Git repository")
@@ -143,7 +143,7 @@ def discover(repo,baseline="HEAD",benchmark=None,build_system=None,compiler_cach
             for name in re.findall(r"\bfind_package\s*\(\s*([A-Za-z0-9_+-]+)",txt(p),re.I):
                 dependencies.append({"name":name,"evidence":p,"kind":"cmake_package"})
             for name in re.findall(r"\badd_executable\s*\(\s*([A-Za-z0-9_.+-]+)",txt(p),re.I):
-                if re.search(r"bench|perf",name,re.I):
+                if re.search(r"bench|perf|bandwidth|endurance|tune",name,re.I):
                     benchmarks.append({"kind":"cmake_target","target":name,"evidence":p,"command":None,
                                        "note":"Resolve executable path, arguments and scene after build."})
     if "Cargo.toml" in entries:
@@ -204,7 +204,14 @@ def discover(repo,baseline="HEAD",benchmark=None,build_system=None,compiler_cach
         chosen=systems[0]["name"]
     blockers=[]
     config=None
-    if ".catalyst/experiment.json" in scanned and not benchmark and not build_system:
+    if experiment_config is not None:
+        if benchmark is not None or build_system is not None or compiler_cache:
+            raise ValueError("Explicit experiment configuration excludes generated build/benchmark options")
+        if not experiment_config.get("test"):
+            blockers.append("Explicit configuration requires correctness tests")
+        else:
+            config=experiment_config
+    elif ".catalyst/experiment.json" in scanned and not benchmark and not build_system:
         try:
             obj=json.loads(txt(".catalyst/experiment.json"))
             from catalyst import load_config
