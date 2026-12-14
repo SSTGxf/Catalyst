@@ -11,3 +11,5 @@ CMakeFiles/
 wall-probe.json
 
 dx-build/
+
+.studio-venv/

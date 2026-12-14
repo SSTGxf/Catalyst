@@ -1,0 +1,68 @@
+"""Read engine artifacts without inventing measurements or accepting patches."""
+import json
+import math
+from pathlib import Path
+
+def read_json(path, default=None):
+    try:
+        path = Path(path)
+        if path.stat().st_size > 128 * 1024 * 1024:
+            return default
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeError):
+        return default
+
+def number(value):
+    return value if type(value) in (int, float) and math.isfinite(value) else None
+
+def timing(report, key):
+    if report.get("gpu_objective"):
+        value = number(report.get("gpu_objective", {}).get("metrics", {}).get(key, {}).get("total", {}).get("median_ns"))
+        return value / 1e6 if value is not None else None
+    value = number(report.get("revisions", {}).get(key, {}).get("median_seconds"))
+    return value * 1000 if value is not None else None
+
+def load_run(folder):
+    folder = Path(folder)
+    report = read_json(folder / "report.json", {}) or {}
+    rows = report.get("candidates", read_json(folder / "patches" / "progress.json", [])) or []
+    baseline_report = report.get("baseline_measurements") or {}
+    if not baseline_report:
+        attempts = sorted((folder / "patches").glob("baseline-attempt-*.json"))
+        if attempts:
+            baseline_report = read_json(attempts[-1], {}) or {}
+    baseline = timing(baseline_report, "baseline")
+    ranked = {r["id"]: r for r in report.get("ranked_review_candidates", [])}
+    items = []
+    for row in rows:
+        measurements = row.get("confirmation_measurements") or row.get("initial_measurements") or {}
+        reduction = number(ranked.get(row.get("id"), {}).get("conservative_reduction_percent"))
+        if reduction is None:
+            phases = [number(row.get(p, {}).get("time_reduction_percent")) for p in ("initial", "confirmation", "finalist") if p in row]
+            if phases and all(x is not None for x in phases):
+                reduction = min(phases)
+        decision = row.get("decision", "unknown")
+        items.append(dict(id=row.get("id", "?"), rule=row.get("rule", "?"), path=row.get("path", ""),
+                          changes=row.get("changes", []), result=timing(measurements, "candidate"),
+                          reduction=reduction, decision=decision, patch=row.get("patch"),
+                          validated=measurements.get("configured_tests_passed"), raw=row))
+    winners = [x for x in items if x["decision"] == "review_required" and x["reduction"] is not None]
+    best = max(winners, key=lambda x: x["reduction"], default=None)
+    return dict(report=report, rows=items, baseline=baseline, best=best,
+                objective=report.get("objective") or ("GPU objective" if baseline_report.get("gpu_objective") else "Wall clock"),
+                completed=bool(report))
+
+def patch_text(folder, item):
+    """Only display a bounded, run-local exported patch; never apply it."""
+    if not item or item.get("decision") != "review_required" or not item.get("patch"):
+        return ""
+    root = (Path(folder) / "patches").resolve()
+    path = (root / item["patch"]).resolve()
+    if path.parent != root or path.suffix != ".patch":
+        return ""
+    try:
+        if path.stat().st_size > 2 * 1024 * 1024:
+            return "Patch exceeds preview limit."
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return "Patch unavailable."

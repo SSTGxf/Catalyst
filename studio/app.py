@@ -1,0 +1,593 @@
+"""Catalyst Studio: Qt dashboard and local experiment launcher."""
+import json
+import sys
+import uuid
+from datetime import datetime
+from pathlib import Path
+
+import psutil
+from PySide6.QtCore import Qt, QProcess, QTimer, QStandardPaths, QPointF
+from PySide6.QtGui import QColor, QPainter, QPen, QFont, QTextCharFormat, QTextCursor
+from PySide6.QtWidgets import (
+    QApplication, QMainWindow, QWidget, QFrame, QLabel, QPushButton, QVBoxLayout,
+    QHBoxLayout, QGridLayout, QComboBox, QProgressBar, QTableWidget, QTableWidgetItem,
+    QHeaderView, QPlainTextEdit, QFileDialog, QDialog, QDialogButtonBox, QFormLayout,
+    QLineEdit, QMessageBox, QScrollArea, QSizePolicy, QMenu
+)
+from .model import read_json, load_run, patch_text
+
+ROOT = Path(__file__).resolve().parents[1]
+ORANGE = "#ff6b22"
+GREEN = "#37ef72"
+MUTED = "#a1a1aa"
+STYLE = """
+QMainWindow,QWidget { background:#0b0c0e; color:#f1f1f3; font-family:'Segoe UI'; font-size:13px; }
+QFrame#panel { background:#141518; border:1px solid #414249; border-radius:6px; }
+QFrame#sidebar { background:#111215; border-right:1px solid #383940; }
+QLabel { background:transparent; }
+QLabel#muted { color:#a1a1aa; } QLabel#title { font-size:27px; font-weight:700; }
+QLabel#section { font-size:16px; font-weight:650; } QLabel#metric { font-size:21px; font-weight:700; }
+QPushButton { background:#191a1e; border:1px solid #45464c; border-radius:5px; padding:8px 12px; text-align:left; }
+QPushButton:hover { border-color:#ff6b22; } QPushButton:disabled { color:#666; }
+QPushButton#primary { background:#db4f0a; border:1px solid #ff8b48; font-weight:700; text-align:center; }
+QPushButton#nav { border:0; background:transparent; padding:11px 14px; }
+QPushButton#nav:checked, QPushButton#project:checked { background:#572b18; border:1px solid #ff6b22; }
+QComboBox,QLineEdit,QPlainTextEdit { background:#0d0e11; border:1px solid #414249; border-radius:4px; padding:5px; }
+QPlainTextEdit { font-family:Consolas,monospace; font-size:12px; }
+QTableWidget { background:#101114; alternate-background-color:#15161a; gridline-color:#28292d; border:0; }
+QHeaderView::section { background:#1a1b1f; border:0; padding:5px; color:#b8b8c0; }
+QTableWidget::item:selected { background:#69351e; color:white; }
+QProgressBar { background:#303137; border:0; border-radius:3px; text-align:right; color:white; }
+QProgressBar::chunk { background:#31cd61; border-radius:3px; }
+QScrollArea { border:0; }
+"""
+def label(text="", name=None):
+    w = QLabel(text)
+    w.setTextFormat(Qt.TextFormat.PlainText)
+    if name: w.setObjectName(name)
+    return w
+
+def panel(title):
+    frame = QFrame()
+    frame.setObjectName("panel")
+    layout = QVBoxLayout(frame)
+    layout.setContentsMargins(12, 9, 12, 9)
+    layout.setSpacing(7)
+    layout.addWidget(label(title, "section"))
+    return frame, layout
+
+def table(headers):
+    t = QTableWidget(0, len(headers))
+    t.setHorizontalHeaderLabels(headers)
+    t.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+    t.verticalHeader().hide()
+    t.setAlternatingRowColors(True)
+    t.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+    t.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+    return t
+
+def fill(t, rows):
+    t.setRowCount(len(rows))
+    for i, row in enumerate(rows):
+        for j, value in enumerate(row):
+            t.setItem(i, j, QTableWidgetItem(str(value)))
+
+def fmt(value, suffix=""):
+    return "—" if value is None else f"{value:.2f}{suffix}"
+
+class Plot(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.data = {}
+        self.setMinimumHeight(170)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = self.rect().adjusted(48, 20, -15, -30)
+        rows = self.data.get("rows", [])
+        baseline = self.data.get("baseline")
+        values = [x["result"] for x in rows if x["result"] is not None]
+        if baseline is None or not values:
+            p.setPen(QColor(MUTED))
+            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "No measured candidates yet")
+            return
+        lo, hi = min(values + [baseline]), max(values + [baseline])
+        pad = max((hi-lo)*.15, hi*.02, .001)
+        lo, hi = max(0, lo-pad), hi+pad
+        def y(v): return r.bottom() - (v-lo)/(hi-lo)*r.height()
+        def x(i): return r.left() + i/max(1,len(rows))*r.width()
+        for i in range(5):
+            v = lo+(hi-lo)*i/4
+            p.setPen(QColor("#36373d"))
+            p.drawLine(QPointF(r.left(), y(v)), QPointF(r.right(), y(v)))
+            p.setPen(QColor(MUTED))
+            p.drawText(2, int(y(v))+4, f"{v:.2f}")
+        p.setPen(QPen(QColor("#a2a3a8"), 2, Qt.PenStyle.DashLine))
+        p.drawLine(QPointF(r.left(), y(baseline)), QPointF(r.right(), y(baseline)))
+        p.setPen(QPen(QColor(ORANGE), 2))
+        prev = QPointF(x(0), y(baseline))
+        best = baseline
+        for i, row in enumerate(rows, 1):
+            if row["decision"] == "review_required" and row["result"] is not None:
+                best = min(best, row["result"])
+            nxt = QPointF(x(i), y(best))
+            p.drawLine(prev, QPointF(nxt.x(), prev.y()))
+            p.drawLine(QPointF(nxt.x(), prev.y()), nxt)
+            prev = nxt
+        p.setPen(QColor(MUTED))
+        p.drawText(r.left(), self.height()-7, "Completed candidates · best reviewable measured time (ms)")
+
+class Tree(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.rows = []
+        self.setMinimumHeight(145)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if not self.rows:
+            p.setPen(QColor(MUTED))
+            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "No evaluated configurations")
+            return
+        # A star from the common baseline is honest: these are not inferred parent-child relationships.
+        rows = self.rows[-18:]
+        origin = QPointF(18, self.height()/2)
+        p.setPen(QPen(QColor("#d4d4d8"), 2))
+        p.drawEllipse(origin, 6, 6)
+        for i, row in enumerate(rows):
+            col, index = divmod(i, 6)
+            end = QPointF(65+col*max(36,(self.width()-90)/3), 12+index*(self.height()-24)/5)
+            color = GREEN if row["decision"] == "review_required" else "#eb5555"
+            if "deferred" in row["decision"]: color = MUTED
+            p.setPen(QPen(QColor("#43454a"), 1))
+            p.drawLine(origin,end)
+            p.setPen(QPen(QColor(color),2))
+            p.setBrush(QColor("#141518"))
+            p.drawEllipse(end,5,5)
+
+class ProjectDialog(QDialog):
+    def __init__(self, parent, project=None):
+        super().__init__(parent)
+        self.setWindowTitle("Catalyst project")
+        self.resize(650,240)
+        form = QFormLayout(self)
+        self.fields = {}
+        for key, caption in (("name","Project name"),("repo","Trusted local repository"),
+                             ("config","Reviewed experiment JSON"),("mutations","Reviewed mutation JSON")):
+            edit = QLineEdit((project or {}).get(key,""))
+            self.fields[key] = edit
+            row = QHBoxLayout()
+            row.addWidget(edit)
+            if key != "name":
+                b = QPushButton("Browse")
+                b.clicked.connect(lambda checked=False,k=key: self.browse(k))
+                row.addWidget(b)
+            form.addRow(caption,row)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        form.addRow(buttons)
+
+    def browse(self, key):
+        path = QFileDialog.getExistingDirectory(self,"Repository") if key=="repo" else QFileDialog.getOpenFileName(self,"JSON configuration","","JSON (*.json)")[0]
+        if path: self.fields[key].setText(path)
+    def data(self):
+        return {k:v.text().strip() for k,v in self.fields.items()}
+
+class Studio(QMainWindow):
+    def __init__(self, data_dir=None):
+        super().__init__()
+        self.setWindowTitle("CATALYST STUDIO")
+        self.resize(1500, 880)
+        self.setMinimumSize(1050,720)
+        self.store = Path(data_dir or QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))
+        self.store.mkdir(parents=True,exist_ok=True)
+        self.projects = read_json(self.store/"projects.json",[]) or []
+        self.project = None
+        self.folder = None
+        self.discovery = {}
+        self.run_data = {}
+        self.selected_id = None
+        self.proc = QProcess(self)
+        self.proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+        self.proc.readyReadStandardOutput.connect(self.log_output)
+        self.proc.finished.connect(self.finished)
+        self.proc.errorOccurred.connect(self.process_error)
+        self.mode = None
+        self.active_plan = None
+        self.inventory = QProcess(self)
+        self.inventory.finished.connect(self.inventory_done)
+        central = QWidget()
+        self.setCentralWidget(central)
+        outer = QVBoxLayout(central)
+        outer.setContentsMargins(0,0,0,0)
+        top = QHBoxLayout()
+        brand = label("◈  CATALYST STUDIO", "title")
+        brand.setStyleSheet("color:#ff7b38;")
+        top.addWidget(brand)
+        top.addWidget(label("Optimization Engine for High-Performance Computing","muted"))
+        top.addStretch()
+        top.addWidget(label("v0.8.0  •  developer preview","muted"))
+        outer.addLayout(top)
+        body = QHBoxLayout()
+        outer.addLayout(body,1)
+        side = QFrame()
+        side.setObjectName("sidebar")
+        side.setFixedWidth(205)
+        sidebar = QVBoxLayout(side)
+        self.nav = {}
+        for name in ("Dashboard","Projects","Discovery","Optimizer","Live Monitor","Validation","Patch Review","Experiment Log","Hardware","Settings"):
+            b = QPushButton(name)
+            b.setObjectName("nav")
+            b.setCheckable(True)
+            b.clicked.connect(lambda checked=False,n=name:self.navigate(n))
+            sidebar.addWidget(b)
+            self.nav[name] = b
+        self.nav["Dashboard"].setChecked(True)
+        sidebar.addStretch()
+        sidebar.addWidget(label("Workspace","muted"))
+        self.combo = QComboBox()
+        self.combo.currentIndexChanged.connect(self.select_project)
+        sidebar.addWidget(self.combo)
+        self.status = label("● Engine ready")
+        self.status.setWordWrap(True)
+        sidebar.addWidget(self.status)
+        body.addWidget(side)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        content = QWidget()
+        scroll.setWidget(content)
+        body.addWidget(scroll,1)
+        main = QVBoxLayout(content)
+        main.setContentsMargins(14,10,14,10)
+        head = QHBoxLayout()
+        h = QVBoxLayout()
+        h.addWidget(label("Dashboard","title"))
+        h.addWidget(label("Project overview, performance, and optimization status","muted"))
+        head.addLayout(h)
+        head.addStretch()
+        self.start = QPushButton("▷  Start Optimization")
+        self.start.setObjectName("primary")
+        self.start.clicked.connect(self.optimize)
+        head.addWidget(self.start)
+        main.addLayout(head)
+        self.cards = QHBoxLayout()
+        main.addLayout(self.cards)
+        grid = QGridLayout()
+        grid.setColumnStretch(0, 3)
+        grid.setColumnStretch(1, 2)
+        main.addLayout(grid, 1)
+        performance, pl = panel("⌁  Performance Overview")
+        self.plot = Plot()
+        pl.addWidget(self.plot,1)
+        metrics = QHBoxLayout()
+        self.metrics = {}
+        for title in ("Performance Gain","Best Time","Experiments","Validation","Status"):
+            card, layout = panel(title)
+            value = label("—","metric")
+            layout.addWidget(value)
+            self.metrics[title] = value
+            metrics.addWidget(card)
+        pl.addLayout(metrics)
+        grid.addWidget(performance,0,0,2,1)
+        self.hardware, hl = panel("▣  System Status")
+        self.hw = {}
+        for name in ("GPU","CPU","RAM","VRAM"):
+            row = QHBoxLayout()
+            row.addWidget(label(name))
+            value = label("Unavailable","muted")
+            value.setWordWrap(True)
+            row.addWidget(value,1)
+            bar = QProgressBar()
+            bar.setRange(0,100)
+            bar.setFixedWidth(100)
+            bar.setFixedHeight(12)
+            bar.hide()
+            row.addWidget(bar)
+            hl.addLayout(row)
+            self.hw[name]=(value,bar)
+        grid.addWidget(self.hardware,0,1)
+        self.discovery_panel, dl = panel("⌕  Discovery")
+        self.opportunities = table(["Language / rule","Opportunity","Evidence"])
+        self.opportunities.setMinimumHeight(125)
+        dl.addWidget(self.opportunities)
+        discover_button = QPushButton("Scan committed project")
+        discover_button.clicked.connect(self.discover)
+        dl.addWidget(discover_button)
+        grid.addWidget(self.discovery_panel,1,1)
+        lower = QHBoxLayout()
+        self.tree_panel, tl = panel("⑂  Optimization Tree")
+        self.tree = Tree()
+        tl.addWidget(self.tree)
+        self.tree_status=label("Improved 0  •  Rejected 0  •  Deferred 0","muted")
+        tl.addWidget(self.tree_status)
+        lower.addWidget(self.tree_panel,2)
+        self.patch_panel, ptl = panel("〈/〉  Patch Review")
+        self.patch = QPlainTextEdit()
+        self.patch.setReadOnly(True)
+        self.patch.setPlaceholderText("Select a reviewable candidate")
+        self.patch.setMinimumHeight(150)
+        ptl.addWidget(self.patch)
+        lower.addWidget(self.patch_panel,3)
+        self.intel_panel, il = panel("✦  Intelligence")
+        self.intel = label("No measured optimization evidence yet.","muted")
+        self.intel.setWordWrap(True)
+        self.intel.setAlignment(Qt.AlignmentFlag.AlignTop)
+        il.addWidget(self.intel,1)
+        lower.addWidget(self.intel_panel,2)
+        main.addLayout(lower)
+        self.history_panel, hsl = panel("♧  Experiment History")
+        self.history = table(["#","Configuration","Change","Result (ms)","Δ vs. baseline","Validation","Status"])
+        self.history.setMinimumHeight(135)
+        self.history.cellClicked.connect(self.choose_candidate)
+        hsl.addWidget(self.history)
+        main.addWidget(self.history_panel)
+        self.log = QPlainTextEdit()
+        self.log.setReadOnly(True)
+        self.log.setMaximumBlockCount(3000)
+        self.log.hide()
+        main.addWidget(self.log)
+        self.refresh_projects()
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.refresh)
+        self.timer.start(1500)
+        self.refresh()
+        self.inventory.setProgram(sys.executable)
+        self.inventory.setArguments(["-c","import json; from profiling.gpu.inventory import inventory; print(json.dumps(inventory()))"])
+        self.inventory.setWorkingDirectory(str(ROOT))
+        self.inventory.start()
+
+    def inventory_done(self,*args):
+        try:
+            obj=json.loads(bytes(self.inventory.readAllStandardOutput()).decode())
+            devices=obj.get("devices",[])
+            names=[d.get("Name") or d.get("adapter") or "Unknown adapter" for d in devices]
+            self.hw["GPU"][0].setText(", ".join(names) or "Unavailable")
+        except (ValueError,UnicodeError):
+            self.hw["GPU"][0].setText("Unavailable")
+
+    def refresh_projects(self, selected=None):
+        self.combo.blockSignals(True)
+        self.combo.clear()
+        for p in self.projects: self.combo.addItem(p["name"])
+        self.combo.blockSignals(False)
+        while self.cards.count():
+            item=self.cards.takeAt(0)
+            if item.widget(): item.widget().deleteLater()
+        for i,p in enumerate(self.projects):
+            b=QPushButton("◇  "+p["name"])
+            b.setObjectName("project")
+            b.setCheckable(True)
+            b.clicked.connect(lambda checked=False,j=i:self.combo.setCurrentIndex(j))
+            self.cards.addWidget(b)
+        add=QPushButton("+  Import Project")
+        add.clicked.connect(self.add_project)
+        self.cards.addWidget(add)
+        self.cards.addStretch()
+        self.select_project(selected if selected is not None else self.combo.currentIndex())
+
+    def select_project(self,index):
+        if self.proc.state()!=QProcess.ProcessState.NotRunning:
+            self.combo.blockSignals(True)
+            self.combo.setCurrentIndex(self.projects.index(self.project))
+            self.combo.blockSignals(False)
+            return
+        self.project=self.projects[index] if 0<=index<len(self.projects) else None
+        self.combo.blockSignals(True)
+        self.combo.setCurrentIndex(index)
+        self.combo.blockSignals(False)
+        for i in range(len(self.projects)):
+            self.cards.itemAt(i).widget().setChecked(i==index)
+        self.selected_id=None
+        self.discovery={}
+        self.folder=None
+        if self.project:
+            root=self.store/"runs"/self.project["id"]
+            runs=sorted(root.glob("*")) if root.exists() else []
+            self.folder=runs[-1] if runs else None
+            self.discovery=read_json(self.store/"discovery"/self.project["id"]/"latest.json",{}) or {}
+        self.render_discovery()
+        self.refresh()
+
+    def save_projects(self):
+        temp=self.store/"projects.tmp"
+        temp.write_text(json.dumps(self.projects,indent=2),encoding="utf-8")
+        temp.replace(self.store/"projects.json")
+
+    def add_project(self,edit=False):
+        if self.proc.state()!=QProcess.ProcessState.NotRunning:
+            return
+        dialog=ProjectDialog(self,self.project if edit else None)
+        if dialog.exec()!=QDialog.DialogCode.Accepted: return
+        p=dialog.data()
+        if not p["name"] or not Path(p["repo"]).is_dir() or not p["repo"]:
+            QMessageBox.warning(self,"Project","Provide a name and an existing local directory.")
+            return
+        for key in ("repo","config","mutations"):
+            if p[key]: p[key]=str(Path(p[key]).expanduser().resolve())
+        if edit and self.project:
+            self.project.update(p)
+            i=self.projects.index(self.project)
+        else:
+            p["id"]=uuid.uuid4().hex
+            self.projects.append(p)
+            i=len(self.projects)-1
+        self.save_projects()
+        self.refresh_projects(i)
+
+    def navigate(self,name):
+        for n,b in self.nav.items(): b.setChecked(n==name)
+        if name=="Projects":
+            self.project_menu()
+        elif name=="Discovery": self.discovery_panel.setFocus()
+        elif name=="Optimizer": self.optimize()
+        elif name=="Live Monitor": self.log.show(); self.log.setFocus()
+        elif name=="Experiment Log": self.log.setVisible(not self.log.isVisible())
+        elif name=="Validation":
+            rows=self.run_data.get("rows",[])
+            counts={}
+            for row in rows: counts[row["decision"]]=counts.get(row["decision"],0)+1
+            QMessageBox.information(self,"Validation evidence", "\n".join(f"{k}: {v}" for k,v in counts.items()) or "No candidate evidence yet.")
+        elif name=="Patch Review": self.patch.setFocus()
+        elif name=="Hardware": self.hardware.setFocus(); self.inventory.start() if self.inventory.state()==QProcess.ProcessState.NotRunning else None
+        elif name=="Settings":
+            QMessageBox.information(self,"Settings","Project files and run evidence:\n"+str(self.store)+"\n\nPython: "+sys.executable+"\nEngine: "+str(ROOT))
+        else: self.log.hide()
+
+    def project_menu(self):
+        menu=QMenu(self)
+        menu.addAction("Import repository",self.add_project)
+        if self.project:
+            menu.addAction("Edit project and reviewed configurations",lambda:self.add_project(True))
+            menu.addAction("Open previous run",self.open_run)
+        menu.exec(self.nav["Projects"].mapToGlobal(self.nav["Projects"].rect().bottomLeft()))
+
+    def open_run(self):
+        if self.proc.state()!=QProcess.ProcessState.NotRunning: return
+        folder=QFileDialog.getExistingDirectory(self,"Open existing Catalyst Studio run",str(self.store/"runs"/self.project["id"]))
+        if folder:
+            self.folder=Path(folder)
+            self.selected_id=None
+            self.refresh()
+
+    def launch(self,mode,args):
+        self.mode=mode
+        self.log.clear()
+        self.proc.setProgram(sys.executable)
+        self.proc.setArguments([str(ROOT/"catalyst.py"),*args])
+        self.proc.setWorkingDirectory(str(ROOT))
+        self.start.setEnabled(False)
+        self.combo.setEnabled(False)
+        self.status.setText("● "+mode+" running")
+        self.proc.start()
+
+    def discover(self):
+        if not self.project or self.proc.state()!=QProcess.ProcessState.NotRunning: return
+        root=self.store/"discovery"/self.project["id"]
+        root.mkdir(parents=True,exist_ok=True)
+        self.active_plan=root/uuid.uuid4().hex
+        args=["--repo",self.project["repo"],"--discover","--plan-dir",str(self.active_plan)]
+        if self.project.get("config"): args+=["--config",self.project["config"]]
+        self.launch("Discovery",args)
+
+    def optimize(self):
+        if self.proc.state()!=QProcess.ProcessState.NotRunning: return
+        if not self.project:
+            self.add_project()
+            return
+        p=self.project
+        if not all(p.get(k) and Path(p[k]).is_file() for k in ("config","mutations")):
+            QMessageBox.warning(self,"Review required","Import reviewed experiment and mutation JSON files in Projects. Discovery proposals are not approved automatically.")
+            return
+        if QMessageBox.question(self,"Start trusted experiment",
+            "Catalyst executes commands from the selected repository and configurations with your account privileges. Worktrees are not a security sandbox.\n\nRun the reviewed configurations? No patch will be applied automatically.")!=QMessageBox.StandardButton.Yes:
+            return
+        self.folder=self.store/"runs"/p["id"]/(datetime.now().strftime("%Y%m%d-%H%M%S")+"-"+uuid.uuid4().hex[:8])
+        self.folder.mkdir(parents=True)
+        self.selected_id=None
+        self.launch("Optimization",["--repo",p["repo"],"--config",p["config"],"--mutations",p["mutations"],
+                                    "--patch-dir",str(self.folder/"patches"),"--report",str(self.folder/"report.json")])
+
+    def log_output(self):
+        text=bytes(self.proc.readAllStandardOutput()).decode("utf-8",errors="replace")
+        self.log.moveCursor(QTextCursor.MoveOperation.End)
+        self.log.insertPlainText(text)
+
+    def process_error(self,error):
+        self.log.appendPlainText(self.proc.errorString())
+        if error==QProcess.ProcessError.FailedToStart:
+            self.finished(-1,QProcess.ExitStatus.CrashExit)
+
+    def finished(self,code,status):
+        self.log_output()
+        if self.mode=="Discovery" and self.active_plan and code==0:
+            self.discovery=read_json(self.active_plan/"discovery.json",{}) or {}
+            (self.active_plan.parent/"latest.json").write_text(json.dumps(self.discovery),encoding="utf-8")
+            self.render_discovery()
+            self.log.appendPlainText("\nReview proposals in: "+str(self.active_plan))
+        self.status.setText("● Engine ready" if code==0 else f"● Run failed (exit {code}) — see log")
+        self.start.setEnabled(True)
+        self.combo.setEnabled(True)
+        self.mode=None
+        self.refresh()
+
+    def render_discovery(self):
+        rows=[(r["rule"],r["path"]+":"+str(r["line"]),"Marked") for r in self.discovery.get("marked_sites",[])]
+        rows += [(r["kind"],r["path"]+":"+str(r["line"]),"Static hint") for r in self.discovery.get("static_suggestions",[])]
+        rows += [("Blocker",b,"Review") for b in self.discovery.get("blockers",[])]
+        fill(self.opportunities,rows)
+
+    def choose_candidate(self,row,column):
+        rows=self.run_data.get("rows",[])
+        if row<len(rows):
+            self.selected_id=rows[-1-row]["id"]
+            self.render_patch()
+
+    def render_patch(self):
+        rows=self.run_data.get("rows",[])
+        item=next((r for r in rows if r["id"]==self.selected_id),None) or self.run_data.get("best")
+        text=patch_text(self.folder,item) if self.folder else ""
+        if text!=self.patch.toPlainText():
+            self.patch.clear()
+            cursor=self.patch.textCursor()
+            for line in text.splitlines(True):
+                f=QTextCharFormat()
+                if line.startswith("+") and not line.startswith("+++"): f.setForeground(QColor(GREEN))
+                elif line.startswith("-") and not line.startswith("---"): f.setForeground(QColor("#ff7777"))
+                cursor.insertText(line,f)
+            self.patch.moveCursor(QTextCursor.MoveOperation.Start)
+        if item:
+            self.intel.setText(f"Configuration: {item['rule']}\n\nDecision: {item['decision']}\n\nMeasured reduction: {fmt(item['reduction'],'%')}\n\nConfigured tests: {item['validated']}\n\nOnly confirmed candidates are reviewable. No automatic patch application.")
+        else: self.intel.setText("No measured optimization evidence yet.")
+
+    def refresh(self):
+        cpu=psutil.cpu_percent()
+        mem=psutil.virtual_memory()
+        for name,text,value in (("CPU",f"{psutil.cpu_count()} logical cores · {cpu:.0f}%",cpu),
+                               ("RAM",f"{mem.used/2**30:.1f} / {mem.total/2**30:.1f} GiB",mem.percent)):
+            l,b=self.hw[name]; l.setText(text); b.setValue(int(value)); b.show()
+        self.run_data=load_run(self.folder) if self.folder else {}
+        rows=self.run_data.get("rows",[])
+        best=self.run_data.get("best") or {}
+        self.plot.data=self.run_data; self.plot.update()
+        self.tree.rows=rows; self.tree.update()
+        winners=sum(r["decision"]=="review_required" for r in rows)
+        deferred=sum("deferred" in r["decision"] for r in rows)
+        self.tree_status.setText(f"Improved {winners}  •  Rejected {len(rows)-winners-deferred}  •  Deferred {deferred}")
+        self.metrics["Performance Gain"].setText(fmt(best.get("reduction"),"%"))
+        self.metrics["Best Time"].setText(fmt(best.get("result")," ms"))
+        budget=self.run_data.get("report",{}).get("budget",{})
+        self.metrics["Experiments"].setText(str(budget.get("experiments_used",len(rows))) + ("" if budget else " candidates"))
+        self.metrics["Validation"].setText("Tests passed" if best.get("validated") is True else "—")
+        self.metrics["Status"].setText("Reviewable" if winners else ("Running" if self.mode else "Idle"))
+        self.metrics["Performance Gain"].setStyleSheet("color:"+GREEN if winners else "")
+        if getattr(self,"_last_rows",None)!=rows:
+            fill(self.history,[(r["id"],r["rule"],r["path"],fmt(r["result"]),fmt(r["reduction"],"%"),
+                               "Tests passed" if r["validated"] is True else ("Failed" if r["validated"] is False else "—"),r["decision"]) for r in reversed(rows)])
+            self._last_rows=rows
+        self.render_patch()
+
+    def closeEvent(self,event):
+        if self.proc.state()!=QProcess.ProcessState.NotRunning:
+            QMessageBox.warning(self,"Experiment running","Allow the engine to finish before closing. Abrupt termination may leave child processes.")
+            event.ignore()
+        else:
+            if self.inventory.state()!=QProcess.ProcessState.NotRunning:
+                self.inventory.kill()
+                self.inventory.waitForFinished(1000)
+            event.accept()
+
+def main():
+    app=QApplication(sys.argv)
+    app.setApplicationName("Catalyst Studio")
+    app.setOrganizationName("Catalyst")
+    app.setStyle("Fusion")
+    app.setStyleSheet(STYLE)
+    window=Studio()
+    window.show()
+    return app.exec()
+
+if __name__=="__main__":
+    raise SystemExit(main())

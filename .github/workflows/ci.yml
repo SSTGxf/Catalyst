@@ -64,3 +64,19 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $data = $result | ConvertFrom-Json
           if ($data.backend -ne 'dxgi' -or $null -eq $data.devices) { throw 'Invalid DXGI JSON' }
+
+  studio-smoke:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-studio.txt
+      - run: python -m unittest discover -s tests -p test_studio.py -v
+      - run: python tools/studio_smoke.py

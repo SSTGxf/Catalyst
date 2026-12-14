@@ -4,6 +4,10 @@ An experimental, evidence-driven software optimization engine.
 
 Catalyst v0.6.9 builds on isolated Git revision benchmarking with optional process telemetry, Python function profiling, call graphs and evidence-based optimization suggestions. Opt-in mutation search now generates constrained source variants in disposable clones and exports reviewable patches. GPU objectives now drive bounded GLSL variants with repeated, matched captures and independent confirmation. Optional differential output, numerical, image, memory, repeated-workload and secondary regression gates reject incorrect candidates before timing. It does not claim to prove program equivalence.
 
+## Catalyst Studio (v0.8.0 developer preview)
+
+Launch the graphite/orange desktop dashboard on Windows with `./launch-studio.ps1` or run `python -m studio.app` after installing `requirements-studio.txt` and engine dependencies. See [Studio usage and limitations](docs/studio.md).
+
 ## Quick start
 
 Requires Python 3.10+ and Git. Windows is the initial target; the core is also portable to Linux. Target projects require their own compilers and dependencies.

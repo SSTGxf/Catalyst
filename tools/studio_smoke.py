@@ -1,0 +1,22 @@
+"""Offscreen Qt construction, project persistence and empty-dashboard rendering."""
+import os
+import sys
+import tempfile
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+os.environ.setdefault("QT_QPA_PLATFORM","offscreen")
+from PySide6.QtWidgets import QApplication
+from studio.app import Studio, STYLE
+app=QApplication([])
+app.setStyleSheet(STYLE)
+with tempfile.TemporaryDirectory() as td:
+    w=Studio(td)
+    w.show()
+    app.processEvents()
+    assert w.metrics["Best Time"].text()=="—"
+    w.projects=[{"id":"test","name":"Fixture","repo":td,"config":"","mutations":""}]
+    w.save_projects()
+    w.refresh_projects(0)
+    assert w.project["name"]=="Fixture"
+    assert w.grab().width()>0
+    w.close()
