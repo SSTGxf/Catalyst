@@ -361,7 +361,7 @@ def main():
         print(json.dumps(result,indent=2))
         return 0 if result["git"]["status"] == "ok" else 1
     if args.discover:
-        if not args.repo or any((args.config,args.mutations,args.candidate,args.patch_dir,args.trace_dir,args.resume_from,args.text)):
+        if not args.repo or any((args.mutations,args.candidate,args.patch_dir,args.trace_dir,args.resume_from,args.text)):
             parser.error("--discover requires --repo and excludes experiment options")
         try:
             from integration.discovery import discover
@@ -372,7 +372,8 @@ def main():
                     raise ValueError("Profile report exceeds discovery limit")
                 profile=json.loads(p.read_text(encoding="utf-8"))
             benchmark=json.loads(args.benchmark_json) if args.benchmark_json else None
-            result=discover(args.repo,args.baseline,benchmark,args.build_system,args.compiler_cache,profile)
+            result=discover(args.repo,args.baseline,benchmark,args.build_system,args.compiler_cache,profile,
+                            load_config(args.config) if args.config else None)
             if args.plan_dir:
                 out=Path(args.plan_dir)
                 out.mkdir(parents=True,exist_ok=False)
