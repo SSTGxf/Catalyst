@@ -100,7 +100,7 @@ def extract_zip(source,target,budget):
         prepared=[]
         seen=set()
         for item in entries:
-            parts=safe_parts(item.filename)
+            parts=safe_parts(item.orig_filename)
             if item.orig_filename!=item.filename:
                 raise ValueError("Invalid ZIP filename")
             key="/".join(parts).casefold()

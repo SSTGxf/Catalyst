@@ -30,7 +30,7 @@ def configure_timing_policy(manifest):
 
 def load_manifest(path):
     data = json.loads(Path(path).read_text(encoding="utf-8"))
-    if not isinstance(data, dict) or set(data) - {"files", "rules", "max_candidates", "max_relative_mad", "min_win_fraction", "max_changes", "strategy", "seed", "pool_size", "domains", "exclude_combinations", "baseline_retries", "objectives", "primary_weight", "history", "max_experiments", "max_wall_seconds", "site_priorities", "progressive_depth", "finalists", "consolidate", "max_baseline_drift_percent"}:
+    if not isinstance(data, dict) or set(data) - {"files", "rules", "max_candidates", "max_relative_mad", "min_win_fraction", "max_changes", "strategy", "seed", "pool_size", "domains", "exclude_combinations", "baseline_retries", "measurement_retries", "objectives", "primary_weight", "history", "max_experiments", "max_wall_seconds", "site_priorities", "progressive_depth", "finalists", "consolidate", "max_baseline_drift_percent"}:
         raise ValueError("Invalid mutation manifest")
     files = data.get("files")
     if not isinstance(files, list) or not files or len(files) > 100 or any(
@@ -115,7 +115,8 @@ def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=N
     validate_sources(manifest,cfg)
     start=time.monotonic()
     experiment_count=0
-    max_experiments=manifest.get("max_experiments",2*manifest["max_candidates"]+manifest["baseline_retries"]+1+manifest["finalists"]+2*int(manifest["consolidate"]))
+    retries=manifest.get("measurement_retries",0)
+    max_experiments=manifest.get("max_experiments",2*(1+retries)*manifest["max_candidates"]+manifest["baseline_retries"]+1+manifest["finalists"]+2*(1+retries)*int(manifest["consolidate"]))
     wall_limit=manifest.get("max_wall_seconds")
     stop_path=Path(stop_file).resolve() if stop_file else None
     def stop_requested():
@@ -288,19 +289,27 @@ def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=N
             row["commit"] = candidate
             variants[key]=variant
             try:
-                experiment_count+=1
-                first = experiment(str(clone), cfg, sha, candidate)
-                row["initial"] = assess_trial(first, manifest, anchor, assess)
-                row["initial_measurements"] = first
-                row["decision"] = row["initial"]["decision"]
+                def phase_trial(phase,reserve):
+                    nonlocal experiment_count
+                    attempts=[]
+                    for attempt in range(retries+1):
+                        experiment_count+=1
+                        measurements=experiment(str(clone),cfg,sha,candidate)
+                        assessment=assess_trial(measurements,manifest,anchor,assess)
+                        attempts.append({"assessment":assessment,"measurements":measurements})
+                        row[phase]=assessment
+                        row[phase+"_measurements"]=measurements
+                        if len(attempts)>1: row[phase+"_attempts"]=attempts
+                        # Only retry measurement instability; never retry a failed
+                        # correctness gate or a stable non-improvement to find a win.
+                        if assessment["decision"]!="unstable" or attempt==retries or stop_requested() or not budget_available(1+reserve):
+                            break
+                    return row[phase]["decision"]
+                row["decision"] = phase_trial("initial",1)
                 if row["decision"]=="promising" and not budget_available():
                     row["decision"]="confirmation_budget_exhausted"
                 if row["decision"] == "promising":
-                    experiment_count+=1
-                    confirm = experiment(str(clone), cfg, sha, candidate)
-                    row["confirmation"] = assess_trial(confirm, manifest, anchor, assess)
-                    row["confirmation_measurements"] = confirm
-                    confirmed=row["confirmation"]["decision"]
+                    confirmed=phase_trial("confirmation",0)
                     row["decision"] = ("review_required" if confirmed == "promising"
                                        else confirmed if confirmed in ("validation_failed","gpu_profile_failed","gpu_regression","gpu_correctness_failed","timing_policy_failed","secondary_objective_failed","baseline_drift")
                                        else "not_reproduced")
@@ -396,7 +405,7 @@ def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=N
             "objective": objective_metric(baseline_report["gpu_objective"]) if gpu else "process_wall_clock_seconds",
             "limitations": ["Only explicitly marked or reviewed supported automatic source sites are transformed.",
                             "Configured tests do not establish program equivalence.",
-                            "Wall-clock heuristics and repeat trials are not statistical proof.",
+                            "Wall-clock heuristics and repeat trials are not statistical proof. Bounded instability retries retain evidence and do not establish statistical significance.",
                             "No candidate is merged or pushed; patches require manual review.",
                             "Sign-test tails are descriptive and uncorrected for repeated candidate selection."]}
     (output/"summary.txt").write_text(render_search(result)+"\n",encoding="utf-8")

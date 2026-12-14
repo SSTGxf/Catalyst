@@ -1,6 +1,5 @@
 """Conservative project adapter for the native BioCompute fixed-variant tuner."""
 import os
-import re
 
 def propose(scanned,device="AMD Radeon RX 5700 XT",device_index=0):
     def txt(p): return scanned.get(p,b"").decode("utf-8",errors="replace")

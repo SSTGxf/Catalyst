@@ -60,6 +60,9 @@ def configure_search(manifest):
     retries=manifest.setdefault("baseline_retries",0)
     if type(retries) is not int or not 0<=retries<=2:
         raise ValueError("baseline_retries must be 0–2")
+    measurement_retries=manifest.setdefault("measurement_retries",0)
+    if type(measurement_retries) is not int or not 0<=measurement_retries<=2:
+        raise ValueError("measurement_retries must be 0–2")
     return manifest
 
 class ParameterSpace:

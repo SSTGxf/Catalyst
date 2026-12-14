@@ -78,7 +78,14 @@ class ImportTests(unittest.TestCase):
             with self.subTest(entries=entries):
                 archive=self.root/f"bad-{i}.zip"
                 with zipfile.ZipFile(archive,"w") as z:
-                    for name,data in entries: z.writestr(name,data)
+                    for name,data in entries: z.writestr(name.replace("\\","/"),data)
+                # zipfile on Windows normalizes backslashes when creating ZIPs.
+                # Write the invalid on-disk filename into both headers instead.
+                if any("\\" in name for name,_ in entries):
+                    raw=archive.read_bytes()
+                    for name,_ in entries:
+                        if "\\" in name: raw=raw.replace(name.replace("\\","/").encode(),name.encode())
+                    archive.write_bytes(raw)
                 dest=self.root/f"rejected-{i}"
                 with self.assertRaises(ValueError): import_project(str(archive),dest)
                 self.assertFalse(dest.exists())

@@ -38,7 +38,7 @@ def configure_history(manifest):
 def device_identity(report):
     g=report.get("gpu_objective",{})
     captures=g.get("captures",{}).get("baseline",[])
-    if captures and g.get("source") in ("dispatch","biocompute"):
+    if captures and g.get("source") in ("dispatch","biocompute","biocompute_tune"):
         return captures[0].get("device")
     return None
 

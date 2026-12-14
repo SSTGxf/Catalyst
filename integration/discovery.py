@@ -268,7 +268,7 @@ def discover(repo,baseline="HEAD",benchmark=None,build_system=None,compiler_cach
                   "max_candidates":min(12,len(approved) if len(domains)==1 else 12),"strategy":"adaptive",
                   "max_relative_mad":.1,"min_win_fraction":.8,"progressive_depth":True}
         if adapter:
-            manifest.update(max_changes=1,max_candidates=len(automatic),strategy="exhaustive",max_relative_mad=.05,baseline_retries=1,progressive_depth=False)
+            manifest.update(max_changes=1,max_candidates=len(automatic),strategy="exhaustive",max_relative_mad=.05,baseline_retries=1,measurement_retries=1,progressive_depth=False)
         if profile:
             from .hotspots import map_hotspots
             manifest["site_priorities"]=map_hotspots(profile,sha,[m for m in approved if m["path"] in files],scanned)
