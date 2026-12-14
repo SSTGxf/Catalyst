@@ -39,7 +39,7 @@ def device_identity(report):
     g=report.get("gpu_objective",{})
     captures=g.get("captures",{}).get("baseline",[])
     if captures and g.get("source") in ("dispatch","biocompute","biocompute_tune"):
-        return captures[0].get("device")
+        return {"backend":captures[0].get("backend"),"device":captures[0].get("device")} if g.get("source")=="dispatch" else captures[0].get("device")
     return None
 
 def scope_key(sha,cfg,manifest,baseline_report,host,version):

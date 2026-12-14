@@ -19,7 +19,8 @@ class PythonProfiler:
         with tempfile.TemporaryDirectory(prefix="catalyst-profile-") as tmp:
             path = Path(tmp) / "profile.pstats"
             with tempfile.TemporaryFile() as out:
-                result = subprocess.run([python_executable(), "-m", "cProfile", "-o", str(path), *args],
+                from execution import run_contained
+                result = run_contained([python_executable(), "-m", "cProfile", "-o", str(path), *args],
                                         cwd=cwd, stdin=subprocess.DEVNULL, stdout=out,
                                         stderr=subprocess.STDOUT, timeout=timeout)
                 if result.returncode:

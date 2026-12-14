@@ -19,6 +19,8 @@ def site_key(edit):
     return f"{edit.path}:{edit.line}"
 
 def configure_search(manifest):
+    from .sdk import configure_literal
+    configure_literal(manifest)
     strategy=manifest.setdefault("strategy","exhaustive")
     if strategy not in STRATEGIES:
         raise ValueError("Unknown search strategy")
@@ -83,8 +85,10 @@ class ParameterSpace:
         self.manifest=configure_search(manifest)
         groups={}
         count=0
+        from itertools import chain
+        from .sdk import literal_edits
         for path,source in sources.items():
-            for edit in generate_edits(path,source,manifest["rules"]):
+            for edit in chain(generate_edits(path,source,manifest["rules"]),literal_edits(path,source,manifest)):
                 if edit.rule.startswith(("glsl_lds_padding_","python_auto_")) and edit.rule not in manifest["domains"].get(site_key(edit),[]):
                     continue
                 count+=1

@@ -256,7 +256,8 @@ def discover(repo,baseline="HEAD",benchmark=None,build_system=None,compiler_cach
                 truncated=True
                 break
             automatic.append({"path":path,"line":edit.line,"rule":edit.rule})
-    approved=[m for m in marked if gpu or not m["rule"].startswith(("glsl_define_","hlsl_define_"))]+automatic
+    approved=[m for m in marked if (gpu or not m["rule"].startswith(("glsl_define_","hlsl_define_"))) and
+              (not m["rule"].startswith("cmake_pgo_") or config and config.get("pgo",{}).get("switch_file")==m["path"])]+automatic
     # Never let a file-level rule allowlist implicitly enable unrelated markers.
     files=sorted({m["path"] for m in approved})[:100]
     rules=[r for r in RULES if any(m["rule"].startswith(r+"_") for m in approved)]

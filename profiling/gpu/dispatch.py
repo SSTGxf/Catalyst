@@ -99,7 +99,8 @@ def collect_dispatch(cfg,cwd,timeout):
         target=Path(tmp)/"trace.json"
         argv=resolve_argv([a.replace("{gpu_trace}",str(target)) for a in cfg["command"]],cwd)
         with tempfile.TemporaryFile() as log:
-            p=subprocess.run(argv,cwd=cwd,stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,timeout=timeout)
+            from execution import run_contained
+            p=run_contained(argv,cwd=cwd,stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,timeout=timeout)
             if p.returncode:
                 log.seek(0,2)
                 log.seek(max(0,log.tell()-4096))

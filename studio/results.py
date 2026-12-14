@@ -6,7 +6,7 @@ from pathlib import Path
 from .model import read_json, load_run, number, visual_parity
 from .native_results import summarize
 
-MODES = ("Optimization", "Benchmark", "Runtime", "Discovery", "Profile", "Import", "Publish", "Legacy native")
+MODES = ("Optimization", "Benchmark", "Runtime", "Discovery", "Profile", "Import", "Publish", "Comparison", "Legacy native")
 
 def save(store, entry):
     root = Path(store)/"dashboard-runs"
@@ -71,6 +71,7 @@ def history(store, projects=(), active=None):
     for p in (store/"discovery").glob("*/*/discovery.json"): add(p,"Discovery",names.get(p.parent.parent.name,""))
     for p in (store/"imports").glob("*/import.json"): add(p,"Import")
     for p in (store/"publications").glob("*/report.json"): add(p,"Publish")
+    for p in (store/"comparisons").glob("*/report.json"): add(p,"Comparison")
     for p in (store/"profiles").glob("*/*/report.json"): add(p,"Profile",names.get(p.parent.parent.name,""))
     return sorted(entries,key=lambda r:r.get("timestamp",0),reverse=True)
 
@@ -171,6 +172,9 @@ def details(entry):
             row("Average observed CPU cores",telemetry.get("average_observed_cpu_cores"),note=str(telemetry.get("status","")))
         for finding in rev.get("analysis",{}).get("findings",[]):
             row(str(finding.get("category","Finding")),note=str(finding.get("recommendation","")))
+    elif mode=="Comparison" and r:
+        row(str(r.get("metric","Historical baseline")),r.get("baseline_ms"),r.get("candidate_ms"),r.get("change_percent"),
+            str(r.get("signal",""))+" · positive change means slower","ms")
     elif mode=="Discovery" and r:
         for key in ("marked_sites","automatic_sites","static_suggestions","blockers"):
             row(key.replace("_"," ").title(),len(r.get(key,[])),note="Static discovery, not a benchmark")
@@ -210,6 +214,8 @@ def presentation(entry,rows,report):
         out["validation"]=("Not verified","Standalone benchmark correctness")
     elif mode=="Runtime":
         out["validation"]=(check(r.get("visual_parity",{}).get("passed")),"Sampled visual parity only")
+    elif mode=="Comparison":
+        out["validation"]=("Historical evidence",str(r.get("status","")))
     elif mode=="Profile":
         out["validation"]=(check(r.get("configured_tests_passed")),"Configured baseline tests")
     else:
@@ -217,7 +223,7 @@ def presentation(entry,rows,report):
     out["original"]=(primary[1],primary[0])
     out["candidate"]=(primary[2],primary[0])
     out["change"]=(primary[3],"Independently confirmed" if out["confirmed"] else "Descriptive / not confirmed")
-    if mode in ("Benchmark","Runtime","Legacy native","Profile"):
+    if mode in ("Benchmark","Runtime","Legacy native","Profile","Comparison"):
         def extract(value):
             try: return float(value.split()[0].replace(",",""))
             except (ValueError,IndexError): return None
@@ -225,6 +231,6 @@ def presentation(entry,rows,report):
         if original is not None or candidate is not None:
             out["plot"]={"series":[{"label":"Original","value":original,"confirmed":False},{"label":"Candidate","value":candidate,"confirmed":out["confirmed"]}],"caption":primary[0]+" · measured comparison"}
             out["graph_hint"]="Measured comparison · "+primary[0]
-    if mode not in ("Optimization","Legacy native","Benchmark","Runtime","Profile"):
+    if mode not in ("Optimization","Legacy native","Benchmark","Runtime","Profile","Comparison"):
         out["original"]=out["candidate"]=out["change"]=("—","No comparative performance metric")
     return out

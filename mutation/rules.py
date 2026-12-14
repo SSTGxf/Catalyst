@@ -22,7 +22,7 @@ class Edit:
     stop: int
     replacement_lines: tuple
 
-RULES = ("cpp_unroll", "python_range_sum", "glsl_define", "cpp_define", "hlsl_define", "cpp_constexpr", "python_int", "glsl_lds_padding", "python_auto_range_sum", "python_auto_copy_len", "python_auto_invariant", "cpp_simd_hint", "cpp_cache_block", "cmake_compiler_option", "cmake_ipo", "cpp_unsigned_div_pow2")
+RULES = ("cpp_unroll", "python_range_sum", "glsl_define", "cpp_define", "hlsl_define", "cpp_constexpr", "python_int", "glsl_lds_padding", "python_auto_range_sum", "python_auto_copy_len", "python_auto_invariant", "cpp_simd_hint", "cpp_cache_block", "cmake_compiler_option", "cmake_ipo", "cpp_unsigned_div_pow2", "cmake_pgo", "sdk_literal")
 CPP = {".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".hh"}
 
 def _python_comments(text):
@@ -95,6 +95,16 @@ def generate_edits(path, original, rules):
             if match:
                 value="OFF" if match[2]=="ON" else "ON"
                 yield Edit(path,"cmake_ipo_"+value,i+1,i+1,i+2,(match[1]+value+match[3],))
+    if "cmake_pgo" in rules and PurePosixPath(path).name=="CMakeLists.txt":
+        from integration.pgo import switch
+        if "# catalyst:pgo" in text:
+            try: enabled=switch(text)
+            except ValueError: enabled=None
+            if enabled is not None:
+                i=next(i for i,line in enumerate(lines[:-1]) if line.strip()=="# catalyst:pgo")
+                value="OFF" if enabled else "ON"
+                updated=re.sub(r"\b(ON|OFF)\b",value,lines[i+1],count=1)
+                yield Edit(path,"cmake_pgo_"+value,i+1,i+1,i+2,(updated,))
     python_comments = _python_comments(text) if suffix == ".py" else set()
     for i, line in enumerate(lines[:-1]):
         ending = "\r\n" if line.endswith("\r\n") else "\n"

@@ -26,7 +26,7 @@ def run_contained(argv, *, cwd=None, timeout=None, stdin=None, stdout=None, stde
                 for child in parent.children(recursive=True):
                     try: child.kill()
                     except psutil.Error: pass
-            except (ImportError,psutil.Error if "psutil" in locals() else OSError): pass
+            except Exception: pass  # Best-effort fallback when job assignment failed.
         try: p.kill()
         except OSError: pass
         p.wait()
@@ -34,7 +34,10 @@ def run_contained(argv, *, cwd=None, timeout=None, stdin=None, stdout=None, stde
     finally:
         if job is not None:
             import ctypes
-            ctypes.windll.kernel32.CloseHandle(job)
+            from ctypes import wintypes
+            close=ctypes.WinDLL("kernel32",use_last_error=True).CloseHandle
+            close.argtypes=[wintypes.HANDLE]; close.restype=wintypes.BOOL
+            close(job)
 
 def windows_job(p):
     import ctypes as c

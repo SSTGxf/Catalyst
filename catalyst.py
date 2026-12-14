@@ -53,7 +53,7 @@ def load_config(path):
     if not isinstance(cfg, dict):
         raise ValueError("Configuration must be an object")
     unknown = set(cfg) - {"build", "test", "benchmark", "warmups", "samples",
-                          "timeout_seconds", "min_improvement_percent", "profiling", "validation", "memory_checks", "stress_checks", "regression_checks", "acceptance", "provenance"}
+                          "timeout_seconds", "min_improvement_percent", "profiling", "validation", "memory_checks", "stress_checks", "regression_checks", "acceptance", "provenance", "pgo"}
     if unknown:
         raise ValueError(f"Unknown configuration keys: {sorted(unknown)}")
     for stage in ("build", "test"):
@@ -63,6 +63,8 @@ def load_config(path):
         for argv in cfg[stage]:
             command(argv)
     command(cfg.get("benchmark"))
+    from integration.pgo import configure_pgo
+    configure_pgo(cfg,command)
     for key, default, minimum in (("warmups", 2, 0), ("samples", 9, 3),
                                   ("timeout_seconds", 300, 1)):
         value = cfg.setdefault(key, default)
@@ -186,15 +188,18 @@ def experiment(repo, cfg, baseline, candidate, trace_dir=None):
             paths[label], revisions[label] = path, sha
         # Resolve both identities before running any stage, so rejections remain attributable.
         for label, path in paths.items():
+            from integration.pgo import build_steps
             for stage in ("build", "test"):
-                for index, argv in enumerate(cfg[stage]):
+                commands=build_steps(cfg,path) if stage=="build" else [(None,argv) for argv in cfg[stage]]
+                for index, (phase,argv) in enumerate(commands):
                     row = {"revision": label, "stage": stage, "command_index": index, "command": argv}
+                    if phase: row["pgo_phase"]=phase
                     try:
                         if stage == "build" and Path(argv[0]).name.lower() in ("cmake","cmake.exe"):
                             caches = tracked_build_cache(path, run, timeout)
                             if caches:
                                 raise ValueError("Committed CMake cache contaminates isolated build: "+", ".join(caches[:10]))
-                        run(argv, path, timeout)
+                        row["elapsed_seconds"]=run(argv, path, timeout)
                         row["status"] = "passed"
                         stages.append(row)
                     except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
@@ -343,6 +348,7 @@ def main():
     parser.add_argument("--runtime-csv")
     parser.add_argument("--runtime-frames", help="New screenshot output directory")
     parser.add_argument("--app-benchmark", help="Trusted application benchmark JSON (no Git required)")
+    parser.add_argument("--compare-reports",nargs=2,metavar=("ORIGINAL","NEW"),help="Compare saved validated baseline evidence")
     parser.add_argument("--publish-run", help="Publish one final verified patch from a Studio run to a NEW GitHub branch and PR")
     parser.add_argument("--publish-candidate")
     parser.add_argument("--publish-repository")
@@ -383,6 +389,19 @@ def main():
         os.environ["CATALYST_CMAKE"] = args.cmake
     if args.python:
         os.environ["CATALYST_PYTHON"] = args.python
+    if args.compare_reports:
+        if not args.report or any((args.repo,args.config,args.mutations,args.discover,args.import_source,args.doctor,args.app_benchmark,args.publish_run,args.runtime_record,args.runtime_replay,args.runtime_compare)):
+            parser.error("Historical comparison requires two reports and new output report only")
+        try:
+            from reporting.compare_runs import compare
+            from studio.model import read_json
+            a,b=(read_json(p) for p in args.compare_reports)
+            if not isinstance(a,dict) or not isinstance(b,dict): raise ValueError("Invalid saved reports")
+            result=compare(a,b)
+            with Path(args.report).open("x",encoding="utf-8") as out: json.dump(result,out,indent=2,allow_nan=False)
+            print(json.dumps(result,indent=2)); return 0
+        except (OSError,ValueError,KeyError,TypeError,ZeroDivisionError) as exc:
+            print("Historical comparison failed: "+str(exc),file=sys.stderr); return 1
     if args.publish_run:
         if not all((args.publish_candidate,args.publish_repository,args.publish_base,args.report)) or any((args.repo,args.config,args.mutations,args.discover,args.import_source,args.doctor,args.app_benchmark,args.runtime_record,args.runtime_replay,args.runtime_compare)):
             parser.error("Publication requires candidate, repository, base and a new report; excludes experiments")
