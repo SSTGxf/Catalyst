@@ -15,3 +15,7 @@ The Windows EXE workflow builds one `CatalystStudio.exe` containing the Qt runti
 ## v0.8.1 navigation and visual correction
 
 All ten sidebar entries now open separate in-window pages, rather than focusing a dashboard panel or opening an informational popup. Projects, Discovery, Optimizer, Live Monitor, Validation, Patch Review, Experiment Log, Hardware and Settings share the existing run evidence. Settings saves executable overrides. The header restores the faceted orange C emblem, white title and stacked subtitle. Both source and packaged smoke tests click every sidebar button. Visual comparison on the physical display remains required.
+
+### Repository binary distribution
+
+Successful Windows builds also publish the actual executable to the `windows-exe` repository branch, with SHA256.txt and SOURCE_COMMIT.txt. The branch isolates large binary history from source development. Publication verifies the artifact checksum and fails if the executable exceeds GitHub's regular file size limit. No untested build is published by this job.

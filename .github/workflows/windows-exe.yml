@@ -55,3 +55,73 @@ jobs:
             dist/SHA256.txt
           if-no-files-found: error
           retention-days: 30
+
+  publish-repository-exe:
+    needs: windows-exe
+    if: github.ref == 'refs/heads/v0.8.0-studio' || github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: catalyst-windows-binary-publication
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: CatalystStudio-Windows-x64
+          path: ${{ runner.temp }}/studio-artifact
+      - name: Publish verified executable as repository files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          function Check-Git {
+            if ($LASTEXITCODE -ne 0) { throw "Git operation failed (exit $LASTEXITCODE)" }
+          }
+          $source = Join-Path $env:RUNNER_TEMP "studio-artifact\CatalystStudio.exe"
+          $exe = Get-Item $source
+          if ($exe.Length -ge 100MB) { throw "EXE exceeds the GitHub regular Git file limit; use the successful build artifact instead." }
+          $hash = (Get-FileHash $source -Algorithm SHA256).Hash.ToLowerInvariant()
+          $publishedHash = Get-Content (Join-Path $env:RUNNER_TEMP "studio-artifact\SHA256.txt") -Raw
+          if ($publishedHash -notmatch [regex]::Escape($hash)) { throw "EXE checksum mismatch" }
+          git config user.name "github-actions[bot]"
+          Check-Git
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          Check-Git
+          git ls-remote --exit-code --heads origin refs/heads/windows-exe
+          $exists = $LASTEXITCODE
+          if ($exists -eq 0) {
+            git fetch origin refs/heads/windows-exe:refs/remotes/origin/windows-exe
+            Check-Git
+            git switch --detach refs/remotes/origin/windows-exe
+            Check-Git
+          } elseif ($exists -eq 2) {
+            git switch --orphan windows-exe
+            Check-Git
+          } else { throw "Unable to inspect binary branch" }
+          Copy-Item $source "CatalystStudio.exe" -Force
+          Set-Content -Encoding ascii SHA256.txt "$hash  CatalystStudio.exe"
+          Set-Content -Encoding ascii SOURCE_COMMIT.txt "$env:GITHUB_SHA"
+          @"
+          # Catalyst Studio - Windows x64
+          
+          Download CatalystStudio.exe from this branch and double-click it.
+          No separate Python installation is required to open Studio.
+          Git and target-specific toolchains remain external requirements.
+          This unsigned binary passed the Windows frozen engine and GUI smoke tests.
+          
+          Source commit: $env:GITHUB_SHA
+          Workflow run: https://github.com/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID
+          SHA256: $hash
+          "@ | Set-Content -Encoding utf8 README.md
+          git add -- CatalystStudio.exe SHA256.txt SOURCE_COMMIT.txt README.md
+          Check-Git
+          git diff --cached --quiet
+          if ($LASTEXITCODE -eq 0) { exit 0 }
+          if ($LASTEXITCODE -ne 1) { throw "Unable to inspect publication changes" }
+          git commit -m "Publish verified Windows x64 executable from $env:GITHUB_SHA"
+          Check-Git
+          git push origin HEAD:refs/heads/windows-exe
+          Check-Git
