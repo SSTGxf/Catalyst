@@ -28,7 +28,9 @@ jobs:
           gradle-version: '8.9'
       - name: Compile ARM64 native app and test measurement policy
         working-directory: android
-        run: gradle --no-daemon :app:assembleDebug :app:testDebugUnitTest
+        env:
+          CATALYST_MAVEN_MIRROR: google
+        run: gradle --no-daemon --max-workers=2 :app:assembleDebug :app:testDebugUnitTest
       - name: Verify APK native library, source and all shaders
         run: |
           mkdir -p mobile-dist

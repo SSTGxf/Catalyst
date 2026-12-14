@@ -17,3 +17,5 @@ Android SDK 35, NDK 27.0.12077973, CMake 3.22.1, JDK 17, Gradle 8.9. From androi
 
 ## Scope
 This is a first alpha implementing a narrow portable optimization loop, not the complete Windows Catalyst engine. Generic project building, arbitrary GLSL compilation, Python engine sharing, native Android profiling counters, FP16, arbitrary Android app optimization, background execution, and stable signing remain out of scope. Source inventory does not establish arbitrary project compatibility. The BioCompute source provenance is documented separately. Physical Adreno validation is required before claiming speed gains or readiness.
+
+CI uses Google's documented Maven Central mirror ahead of the default central repository to mitigate HTTP 429 responses from Maven Central. Local builds retain the standard repositories unless CATALYST_MAVEN_MIRROR=google is set. Dependency versions are unchanged.
