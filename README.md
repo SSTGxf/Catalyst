@@ -2,9 +2,9 @@
 
 An experimental, evidence-driven software optimization engine.
 
-Catalyst v0.9.6 developer preview builds on isolated Git revision benchmarking with optional process telemetry, Python function profiling, call graphs and evidence-based optimization suggestions. Opt-in mutation search now generates constrained source variants in disposable clones and exports reviewable patches. GPU objectives now drive bounded GLSL variants with repeated, matched captures and independent confirmation. Optional differential output, numerical, image, memory, repeated-workload and secondary regression gates reject incorrect candidates before timing. It does not claim to prove program equivalence.
+Catalyst v0.9.7 developer preview builds on isolated Git revision benchmarking with optional process telemetry, Python function profiling, call graphs and evidence-based optimization suggestions. Opt-in mutation search now generates constrained source variants in disposable clones and exports reviewable patches. GPU objectives now drive bounded GLSL variants with repeated, matched captures and independent confirmation. Optional differential output, numerical, image, memory, repeated-workload and secondary regression gates reject incorrect candidates before timing. It does not claim to prove program equivalence.
 
-## Catalyst Studio (v0.9.6 developer preview)
+## Catalyst Studio (v0.9.7 developer preview)
 
 **Windows executable:** [CatalystStudio.exe in repository files](https://github.com/SSTGxf/Catalyst/blob/main/CatalystStudio.exe). The Windows build workflow publishes the tested binary, checksum and source commit to the root of main after successful smoke tests; Actions artifacts are retained as a fallback. 
 
@@ -48,6 +48,10 @@ Studio's Runtime page records a bounded foreground Windows game input sequence, 
 ## Pinyon integration (v0.9.6)
 
 Use the new **Pinyon** page with a prepared upstream Pinyon Shift 0.9.5 installation. Catalyst detects standard, configured and selected portable installation roots, invokes the upstream native render-test runner with a private save snapshot, and can test a distinct supported CPU compiler profile through the upstream build script in a separate copy. Repeated native visual/pose checks and paired frame timing gate the result. No original EXE is replaced. The native workflow needs no separate PresentMon or desktop input recording; the general Runtime page now defaults to a bundled, pinned PresentMon console binary on Windows. See [Pinyon workflow](docs/pinyon-integration.md). Experimental; requires physical testing. Arbitrary marker-free C++ source rewriting is not implemented.
+
+## Adaptive visual validation (v0.9.7)
+
+Pinyon now defaults to bounded, same-build visual calibration with RGB error, severe-pixel fraction, localized tile errors and blockwise luminance structural similarity. The limits are frozen before candidate evaluation; exact/manual pixel matching remains selectable. Native timing summaries are preserved even when calibration fails. See [visual calibration](docs/render-variance.md). Physical calibration and candidate compilation remain unverified.
 
 ## Quick start
 

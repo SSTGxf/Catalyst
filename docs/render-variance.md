@@ -1,0 +1,9 @@
+# Adaptive native visual validation (0.9.7-dev)
+
+The first physical Pinyon tests showed varying images even with identical executable hashes, settings and nearly identical car positions. Exact pixel parity remains useful for deterministic workloads, but it is not sufficient for this scene.
+
+Adaptive mode (default) compares all pairs of at least three same-build runs at each named checkpoint. RGB mean error (not RGBA), fraction of pixels with any channel error >32, worst 32x32 tile mean RGB error, downsampled nonoverlapping 8x8 luminance SSIM loss, and fraction of low-SSIM windows are checked. Limits are the maximum baseline observation plus a fixed margin, clipped to hard caps (see validation/render_variance.py). Calibration fails if any pair exceeds a cap or differs in capture identity, configuration, game mode or vehicle pose tolerance. Each subsequent original or candidate run must pass against every original reference with frozen limits; no candidate is allowed to relax them. Manual pixel mode is retained for exact matching.
+
+These are experimental conservative engineering bounds, not validated universal perceptual quality thresholds. Structural similarity is a reduced-resolution blockwise approximation, not a full-resolution sliding SSIM. Natural variation can still exceed bounds, and sampled images do not prove complete visual or gameplay equivalence. No automatic threshold bypass. All raw captures and measurements remain available, including timing summary on rejected baseline. Do not claim a speedup from the baseline alone.
+
+The route currently captures a stationary scene in the observed physical tests. It does not establish driving-workload gains. Future work includes synchronized moving routes and scene-only performance measurement. Candidate compilation remains an isolated compiler-profile trial, not general source rewriting.

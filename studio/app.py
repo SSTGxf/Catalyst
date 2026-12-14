@@ -293,7 +293,7 @@ class Studio(QMainWindow):
         brandbox.addWidget(label("Optimization Engine for High-Performance Computing","muted"))
         top.addLayout(brandbox)
         top.addStretch()
-        top.addWidget(label("v0.9.6  •  integrated Pinyon runtime","muted"))
+        top.addWidget(label("v0.9.7  •  adaptive visual validation","muted"))
         top.setContentsMargins(12,4,12,4)
         outer.addLayout(top)
         body = QHBoxLayout()
@@ -679,12 +679,15 @@ class Studio(QMainWindow):
         pinyon.addWidget(label("Detected built installation (advanced)")); pinyon.addLayout(row)
         self.pinyon_backend=QComboBox(); self.pinyon_backend.addItems(["vulkan","d3d11"])
         self.pinyon_captures=QSpinBox(); self.pinyon_captures.setRange(3,9); self.pinyon_captures.setValue(3)
+        self.pinyon_visual=QComboBox(); self.pinyon_visual.addItems(["Adaptive (calibrated)","Pixel tolerance (manual)"])
         self.pinyon_pixel=QSpinBox(); self.pinyon_pixel.setRange(0,255); self.pinyon_pixel.setValue(0)
         self.pinyon_changed=QSpinBox(); self.pinyon_changed.setRange(0,10000); self.pinyon_changed.setValue(0)
         form=QFormLayout()
-        for title,field in (("Backend",self.pinyon_backend),("Captures per phase",self.pinyon_captures),("Pixel channel tolerance",self.pinyon_pixel),("Allowed changed pixels (100 = 1%)",self.pinyon_changed)):
+        for title,field in (("Backend",self.pinyon_backend),("Captures per phase",self.pinyon_captures),("Visual validation",self.pinyon_visual),("Manual pixel tolerance",self.pinyon_pixel),("Manual changed pixels (100 = 1%)",self.pinyon_changed)):
             form.addRow(title,field)
         pinyon.addLayout(form)
+        self.pinyon_visual.currentIndexChanged.connect(lambda i: (self.pinyon_pixel.setEnabled(i==1),self.pinyon_changed.setEnabled(i==1)))
+        self.pinyon_pixel.setEnabled(False); self.pinyon_changed.setEnabled(False)
         pinyon.addWidget(label("First drive into free roam, save and close Pinyon. Baseline uses native captures; optimize makes a private compiler-profile build. Large disk space and existing Pinyon build tools required.","muted"))
         row=QHBoxLayout()
         self.pinyon_baseline=action(row,"Run native baseline",lambda:self.run_pinyon(False))
@@ -987,7 +990,7 @@ class Studio(QMainWindow):
             folder.mkdir(parents=True)
             config=folder/"config.json"; report=folder/"report.json"
             cfg={"root":str(root),"backend":self.pinyon_backend.currentText(),"optimize":optimize,
-                 "captures":self.pinyon_captures.value(),"pixel_tolerance":self.pinyon_pixel.value(),
+                 "captures":self.pinyon_captures.value(),"visual_mode":"adaptive" if self.pinyon_visual.currentIndex()==0 else "pixel","pixel_tolerance":self.pinyon_pixel.value(),
                  "max_changed_fraction":self.pinyon_changed.value()/10000}
             if launcher: cfg["launcher"]=launcher
             if optimize: cfg["source"]=source

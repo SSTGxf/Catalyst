@@ -287,7 +287,7 @@ def parity(a,b,case):
 
 def run(config,output):
     if os.name!="nt": raise RuntimeError("Native Pinyon adapter requires Windows")
-    if not isinstance(config,dict) or set(config)-{"root","launcher","source","state","backend","optimize","captures","pixel_tolerance","max_changed_fraction","timeout"}:
+    if not isinstance(config,dict) or set(config)-{"root","launcher","source","state","backend","optimize","captures","pixel_tolerance","max_changed_fraction","timeout","visual_mode"}:
         raise ValueError("Invalid Pinyon plan")
     root=resolve_install(config["launcher"],config.get("root")) if config.get("launcher") else Path(config["root"]).resolve()
     if not prepared(root): raise ValueError("Select the prepared Pinyon 0.9.5 installation, not the unbuilt source ZIP")
@@ -306,6 +306,8 @@ def run(config,output):
     from validation.config import configure
     case=configure([{"name":"native","kind":"image","output":"frame.png","command":["native","{validation_dir}"],
               "pixel_tolerance":config.get("pixel_tolerance",0),"max_changed_fraction":config.get("max_changed_fraction",0)}],lambda _:None)[0]
+    visual_mode=config.get("visual_mode","adaptive")
+    if visual_mode not in ("adaptive","pixel"): raise ValueError("Invalid visual mode")
     original=metadata(root)
     source_info=None
     if optimize:
@@ -339,11 +341,24 @@ def run(config,output):
         return row
     for i in range(count): result["baseline"].append(trial(root,"baseline",i+1))
     ref=result["baseline"][0]
-    result["baseline_parity"]=[parity(ref,r,case) for r in result["baseline"][1:]]
-    if not all(r["passed"] for r in result["baseline_parity"]):
+    result["baseline_summary"]={k:statistics.median(r[k] for r in result["baseline"]) for k in ("median_frame_us","p95_frame_us","p99_frame_us","present_hz","source_frame_hz","application_loop_hz")}
+    result["visual_mode"]=visual_mode
+    if visual_mode=="adaptive":
+        from validation.render_variance import calibrate,against_references
+        calibration=calibrate(result["baseline"])
+        result["visual_calibration"]=calibration
+        result["baseline_parity"]=calibration["pairs"]
+        passed=calibration["passed"]
+        def visual_check(row):
+            return against_references(result["baseline"],row,calibration)
+    else:
+        result["baseline_parity"]=[parity(ref,r,case) for r in result["baseline"][1:]]
+        passed=all(r["passed"] for r in result["baseline_parity"])
+        def visual_check(row): return parity(ref,row,case)
+    if not passed:
         result["status"]="baseline_not_repeatable"
         return result
-    result["baseline_summary"]={k:statistics.median(r[k] for r in result["baseline"]) for k in ("median_frame_us","p95_frame_us","p99_frame_us","present_hz","source_frame_hz","application_loop_hz")}
+    print("Pinyon: baseline visual gate passed ("+visual_mode+")",flush=True)
     if not optimize: return result
     # Keep the installed release untouched by compilation. No hard links or
     # copied CMake build caches; use its already provisioned source/toolchain.
@@ -352,6 +367,7 @@ def run(config,output):
     candidate=root_out/"candidate-source"
     if shutil.disk_usage(root_out).free<tree_size(root,("out",".local/preview",".local/render-seeds",".local/native-renderer"))+20*1024**3:
         raise RuntimeError("Insufficient disk space for private source copy and rebuild (20 GiB build reserve)")
+    print("Pinyon: preparing private candidate source",flush=True)
     private_copy(root,candidate,("out",".local/preview",".local/render-seeds",".local/native-renderer"))
     staged=stage_matching_source(config["source"],root,candidate)
     if staged!=source_info: raise RuntimeError("Selected source changed during the experiment")
@@ -373,7 +389,7 @@ def run(config,output):
         for i in range(count):
             for p,label,rows in ((root,"baseline",b),(candidate,"candidate",c)) if i%2==0 else ((candidate,"candidate",c),(root,"baseline",b)):
                 rows.append(trial(p,f"phase{phase}-{label}",i+1))
-        visual=[parity(ref,r,case) for r in b+c]
+        visual=[visual_check(r) for r in b+c]
         primary=compare([r["p99_frame_us"] for r in b],[r["p99_frame_us"] for r in c],False)
         regressions={k:statistics.median(r[k] for r in c)/statistics.median(r[k] for r in b)-1
                      for k in ("median_frame_us","p95_frame_us")}
