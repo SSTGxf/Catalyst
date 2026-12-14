@@ -191,7 +191,7 @@ def discover(repo,baseline="HEAD",benchmark=None,build_system=None,compiler_cach
     for path,source in scanned.items():
         if PurePosixPath(path).suffix.lower() not in LANGUAGES and PurePosixPath(path).name!="CMakeLists.txt":
             continue
-        for edit in generate_edits(path,source,[r for r in RULES if r not in ("glsl_lds_padding","cmake_auto_native") and not r.startswith("python_auto_")]):
+        for edit in generate_edits(path,source,[r for r in RULES if r not in ("glsl_lds_padding","cmake_auto_native","cmake_auto_shader","cpp_auto_unsigned_pow2") and not r.startswith("python_auto_")]):
             if len(marked)>=1024:
                 truncated=True
                 break
@@ -251,6 +251,9 @@ def discover(repo,baseline="HEAD",benchmark=None,build_system=None,compiler_cach
         if not blockers and chosen:
             config={"build":builds[chosen],"test":[tests[chosen]["command"]],"benchmark":benchmark,
                     "samples":5,"warmups":1,"timeout_seconds":300,"min_improvement_percent":5}
+            if autonomous:
+                selected=next((b for b in benchmarks if b["kind"]=="cmake_ctest_workload" and b.get("command")==benchmark),None)
+                if selected: config["ctest_workload"]={"name":selected["name"],"target":selected["target"]}
     if compiler_cache and chosen=="cmake" and not cache:
         blockers.append("Verified ccache not installed; no launcher added")
     if config and compiler_cache and chosen=="cmake" and cache:
@@ -277,6 +280,13 @@ def discover(repo,baseline="HEAD",benchmark=None,build_system=None,compiler_cach
             for edit in generate_edits(path,source,["cmake_auto_native"]):
                 if edit.line in allowed and len(automatic)+len(marked)<1024:
                     automatic.append({"path":path,"line":edit.line,"rule":edit.rule})
+    if autonomous and config:
+        for path,source in scanned.items():
+            suffix=PurePosixPath(path).suffix.lower()
+            rules=["cpp_auto_unsigned_pow2"] if suffix in CPP else ["cmake_auto_shader"] if gpu and PurePosixPath(path).name=="CMakeLists.txt" else []
+            if not rules: continue
+            for edit in generate_edits(path,source,rules):
+                if len(automatic)+len(marked)<1024: automatic.append({"path":path,"line":edit.line,"rule":edit.rule})
     approved=[m for m in marked if (gpu or not m["rule"].startswith(("glsl_define_","hlsl_define_"))) and
               (not m["rule"].startswith("cmake_pgo_") or config and config.get("pgo",{}).get("switch_file")==m["path"])]+automatic
     # Never let a file-level rule allowlist implicitly enable unrelated markers.

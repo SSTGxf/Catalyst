@@ -53,7 +53,7 @@ def load_config(path):
     if not isinstance(cfg, dict):
         raise ValueError("Configuration must be an object")
     unknown = set(cfg) - {"build", "test", "benchmark", "warmups", "samples",
-                          "timeout_seconds", "min_improvement_percent", "profiling", "validation", "memory_checks", "stress_checks", "regression_checks", "acceptance", "provenance", "pgo", "build_cache"}
+                          "timeout_seconds", "min_improvement_percent", "profiling", "validation", "memory_checks", "stress_checks", "regression_checks", "acceptance", "provenance", "pgo", "build_cache", "ctest_workload"}
     if unknown:
         raise ValueError(f"Unknown configuration keys: {sorted(unknown)}")
     for stage in ("build", "test"):
@@ -67,6 +67,8 @@ def load_config(path):
     configure_pgo(cfg,command)
     from integration.build_cache import configure_cache
     configure_cache(cfg)
+    from integration.ctest_workload import configure_workload
+    configure_workload(cfg)
     for key, default, minimum in (("warmups", 2, 0), ("samples", 9, 3),
                                   ("timeout_seconds", 300, 1)):
         value = cfg.setdefault(key, default)
@@ -252,12 +254,15 @@ def experiment(repo, cfg, baseline, candidate, trace_dir=None, artifact_callback
                     "configured_tests_passed": bool(cfg["test"]),
                     "validation": validation, "acceptance": {"validation": gate, "timing": {"status": "skipped"}}, "benchmark_status": "skipped_validation_failed",
                     "comparison": {"decision": "validation_failed"}}
+        from integration.ctest_workload import resolve_workload
+        workloads={label:resolve_workload(cfg,path,run,timeout) for label,path in paths.items()}
         measurements = {label: [] for label in refs}
         labels = list(refs)
         for i in range(cfg["warmups"] + cfg["samples"]):
             order = labels if i % 2 == 0 else list(reversed(labels))
             for label in order:
-                elapsed = run(cfg["benchmark"], paths[label], timeout)
+                argv,cwd=workloads[label]
+                elapsed = run(argv,cwd,timeout)
                 if i >= cfg["warmups"]:
                     measurements[label].append(elapsed)
         summaries = {label: {**identities[label], **summarize(values)}
@@ -270,11 +275,12 @@ def experiment(repo, cfg, baseline, candidate, trace_dir=None, artifact_callback
             apply_wall_guard(gpu_objective, gpu_cfg["objective"], summaries)
         for label, summary in summaries.items():
             measured = {}
-            argv = prof.get("command", cfg["benchmark"])
+            argv,cwd=workloads[label]
+            if "command" in prof: argv,cwd=prof["command"],paths[label]
             if prof.get("telemetry"):
-                measured["telemetry"] = TelemetryProfiler(prof.get("interval_seconds", .05)).collect(argv, paths[label], timeout)
+                measured["telemetry"] = TelemetryProfiler(prof.get("interval_seconds", .05)).collect(argv,cwd,timeout)
             if prof.get("python"):
-                measured["python"] = PythonProfiler().collect(argv, paths[label], timeout)
+                measured["python"] = PythonProfiler().collect(argv,cwd,timeout)
             if native is not None:
                 measured["windows"] = WindowsProfiler(trace_dir / label, native.get("export")).collect(argv, paths[label], timeout)
             if prof.get("gpu"):
@@ -293,6 +299,7 @@ def experiment(repo, cfg, baseline, candidate, trace_dir=None, artifact_callback
                      "processor": platform.processor(), "logical_cpus": os.cpu_count(),
                      "python": platform.python_version(), **host_details},
             "configuration": cfg, "revisions": summaries, "stages": stages,
+            "resolved_workload":{label:{"argv":argv,"cwd":str(cwd)} for label,(argv,cwd) in workloads.items()},
             "configured_tests_passed": bool(cfg["test"]),
             "metric": "process_wall_clock_seconds",
             "validation": validation,

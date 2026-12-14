@@ -83,12 +83,13 @@ with tempfile.TemporaryDirectory() as td:
     source.write_text("print(42)\n",encoding="utf-8")
     w.begin_project_import({"name":"File fixture","source":str(source),"config":"","mutations":""})
     deadline=time.monotonic()+60
-    while w.mode and time.monotonic()<deadline:
+    while (w.mode or not (w.project or {}).get("auto_configuration")) and time.monotonic()<deadline:
         app.processEvents()
         time.sleep(0.02)
     assert w.mode is None and w.project["source_kind"]=="file",w.log.toPlainText()
     assert (Path(w.project["repo"])/source.name).read_text()=="print(42)\n"
     assert not w.project["config"]
-    assert w.selected_result()["mode"]=="Import"
-    assert w.selected_result()["state"]=="Completed"
+    assert any(r["mode"]=="Import" and r["state"]=="Completed" for r in w.result_entries)
+    assert not w.project["auto_configuration"]["ready"]
+    assert not w.optimizer_button.isEnabled()
     w.close()

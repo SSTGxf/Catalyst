@@ -36,3 +36,13 @@ def sites(path,text,Edit):
                   "  set_property(TARGET "+target+" PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)"+ending,
                   "endif()"+ending)
         yield Edit(path,"cmake_auto_native_ipo",i+1,i,i+1,(base,*commands))
+
+def shader_sites(path,text,Edit):
+    if PurePosixPath(path).name!="CMakeLists.txt" or re.search(r"\[=*\[",text): return
+    for i,line in enumerate(text.splitlines(keepends=True)):
+        # Only a compiler option on a glslc command; never alter workgroup geometry.
+        if not re.match(r"\s*COMMAND\s+(?:Vulkan::glslc|glslc)\s+",line): continue
+        if len(re.findall(r"(?<!\S)-O(?=\s|$)",line))!=1: continue
+        for option in ("-Os","-O0"):
+            updated=re.sub(r"(?<!\S)-O(?=\s|$)",option,line,count=1)
+            yield Edit(path,"cmake_auto_shader_"+option[1:],i+1,i,i+1,(updated,))

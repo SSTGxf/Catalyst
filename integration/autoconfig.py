@@ -24,7 +24,7 @@ def cmake_workloads(scanned):
             result.append({"kind":"cmake_ctest_workload","target":target,"name":name,"rank":rank,
                 "command":["ctest","--test-dir","catalyst-build","-C","Release","-R","^"+re.escape(name)+"$","--output-on-failure","--no-tests=error"],
                 "evidence":path,"review_required":True,
-                "note":"Existing finite benchmark-like CTest case. End-to-end wall time includes CTest/process startup; not GPU kernel timing."})
+                "note":"Existing finite benchmark-like CTest case. Resolve built executable and arguments from CTest metadata after compilation. Wall time includes process startup, not GPU kernel timing."})
     return sorted(result,key=lambda r:(r["rank"],r["name"],r["evidence"]))
 
 def choose_build(systems,tests,benchmarks):
@@ -73,6 +73,13 @@ def local_directory(repo,receipt,plan):
     if base.is_symlink() or (base.exists() and (not base.is_dir() or base.resolve()!=base)):
         raise ValueError("Unsafe local configuration directory")
     base.mkdir(exist_ok=True)
+    info=repo/".git"/"info"; exclude=info/"exclude"
+    if info.is_dir() and not info.is_symlink() and not exclude.is_symlink() and (not exclude.exists() or exclude.is_file()):
+        if not exclude.exists() or exclude.stat().st_size<1024*1024:
+            previous=exclude.read_bytes() if exclude.exists() else b""
+            pattern=b"/.catalyst/generated-*/"
+            if pattern not in previous.splitlines():
+                with exclude.open("ab") as out: out.write(b"\n"+pattern+b"\n")
     # Unique, never overwrite committed SDK descriptors or a previous plan.
     return base/("generated-"+uuid.uuid4().hex)
 
@@ -92,7 +99,8 @@ def materialize(repo,result,plan,receipt=None):
     else:
         if not cfg and not blockers: blockers.append("No validated workload configuration")
         if not manifest and not blockers: blockers.append("No eligible mutation configuration")
-    hardware=host_profile()
+    from profiling.gpu.inventory import inventory
+    hardware=host_profile(); hardware["gpu_inventory"]=inventory()
     _json(root/"hardware.json",hardware)
     _json(root/"dependencies.json",{"dependencies":result["dependencies"],"toolchain":result["toolchain_readiness"],"note":"Libraries and compiler functionality are verified during the first approved build."})
     _json(root/"optimization.json",{"preset":"Balanced","profile_initial":bool(manifest and manifest.get("profile_initial")),"objective":"GPU evidence" if cfg and cfg.get("profiling",{}).get("gpu",{}).get("objective") else "end-to-end wall time"})

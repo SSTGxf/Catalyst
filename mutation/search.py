@@ -200,7 +200,7 @@ def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=N
         scheduler=Scheduler(space)
         if any(e.rule.startswith("glsl_lds_padding_") for group in space.groups for e in group) and not (gpu and "biocompute_tune" in gpu):
             raise ValueError("Marker-free GEMM padding requires the native BioCompute tune GPU objective")
-        if not (gpu and ("dispatch" in gpu or "biocompute" in gpu or "frames" in gpu or "biocompute_tune" in gpu)) and any(e.rule.startswith(("glsl_define_","hlsl_define_","glsl_lds_padding_")) or PurePosixPath(e.path).suffix.lower() in (".glsl",".comp",".vert",".frag",".hlsl",".hlsli") for group in space.groups for e in group):
+        if not (gpu and ("dispatch" in gpu or "biocompute" in gpu or "frames" in gpu or "biocompute_tune" in gpu)) and any(e.rule.startswith(("glsl_define_","hlsl_define_","glsl_lds_padding_","cmake_auto_shader_")) or PurePosixPath(e.path).suffix.lower() in (".glsl",".comp",".vert",".frag",".hlsl",".hlsli") for group in space.groups for e in group):
             raise ValueError("Shader mutations require GPU objective and correctness tests")
         plan={"space":space.describe(),"strategy":scheduler.strategy,"seed":manifest["seed"],"pool_count":scheduler.pool_count,
               "candidate_budget":manifest["max_candidates"],"host":host_profile(),"max_experiments":max_experiments,"max_wall_seconds":wall_limit}

@@ -31,7 +31,8 @@ class GitHubDialog(QDialog):
         self.pat=QPushButton("Connect with access token"); self.pat.clicked.connect(self.token_login); row.addWidget(self.pat)
         self.logout_button=QPushButton("Sign out locally"); self.logout_button.clicked.connect(self.sign_out); row.addWidget(self.logout_button)
         layout.addLayout(row)
-        self.configure_client=QPushButton("Configure public OAuth client ID"); self.configure_client.clicked.connect(self.set_client); layout.addWidget(self.configure_client)
+        self.configure_client=QPushButton("Maintainer OAuth setup"); self.configure_client.clicked.connect(self.set_client); layout.addWidget(self.configure_client)
+        self.configure_client.setVisible(not bool(self.client))
         self.device_label=QLabel(""); self.device_label.setWordWrap(True); layout.addWidget(self.device_label)
         self.refresh=QPushButton("Refresh repositories"); self.refresh.clicked.connect(self.list_repos); layout.addWidget(self.refresh)
         self.filter=QLineEdit(); self.filter.setPlaceholderText("Search accessible repositories"); self.filter.textChanged.connect(self.render); layout.addWidget(self.filter)
@@ -73,7 +74,7 @@ class GitHubDialog(QDialog):
         if not re.fullmatch(r"[A-Za-z0-9_]{10,128}",value): self.log.setPlainText("Invalid public client ID."); return
         try:
             (self.store/"oauth-client-id.txt").write_text(value,encoding="utf-8")
-            self.client=value; self.log.setPlainText("OAuth client ID configured. Select Sign in through browser."); self.state()
+            self.client=value; self.configure_client.hide(); self.log.setPlainText("OAuth client ID configured. Select Sign in through browser."); self.state()
         except OSError as exc: self.log.setPlainText(str(exc))
     def sign_in(self):
         def flow():

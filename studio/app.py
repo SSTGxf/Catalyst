@@ -5,6 +5,7 @@ import sys
 import uuid
 import shutil
 import time
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
@@ -688,7 +689,7 @@ class Studio(QMainWindow):
             self.discovery=read_json(discovery_root/"latest.json",{}) or {}
             plans=sorted(discovery_root.glob("*/discovery.json"), key=lambda p:p.stat().st_mtime)
             self.active_plan=plans[-1].parent if plans else None
-        self.baseline_input.setText(self.discovery.get("baseline","HEAD"))
+        self.baseline_input.setText((self.project or {}).get("auto_configuration",{}).get("baseline") or (self.project or {}).get("import_baseline") or self.discovery.get("baseline","HEAD"))
         self.render_discovery()
         self.refresh()
         self.refresh_page_context()
@@ -792,7 +793,7 @@ class Studio(QMainWindow):
         if self.mode or self.proc.state()!=QProcess.ProcessState.NotRunning: return
         destination=self.store/"imports"/uuid.uuid4().hex
         self.pending_import=(dict(p),previous,destination)
-        self.auto_scan_after_import=True
+        self.auto_scan_after_import=not (p.get("config") and p.get("mutations"))
         self.navigate("Live Monitor")
         args=["--import-source",p["source"],"--import-dir",str(destination)]
         if p.get("github_auth"): args+=["--import-github-auth"]
@@ -971,7 +972,7 @@ class Studio(QMainWindow):
         findings.addWidget(self.dependencies_view)
         self.use_saved_config=QCheckBox("Use existing reviewed experiment instead of automatic plan")
         discovery.addWidget(self.use_saved_config)
-        self.discovery_button=action(discovery,"Scan committed project",self.discover)
+        self.discovery_button=action(discovery,"Auto-configure / rescan project",self.discover)
         self.review_button=action(discovery,"Review and save proposed configuration",self.review_configuration)
         self.workload_button=action(discovery,"Edit workload commands (no JSON required)",self.edit_workload)
         self.profile_button=action(discovery,"Measure and profile reviewed baseline",self.profile_baseline)
@@ -986,7 +987,7 @@ class Studio(QMainWindow):
         self.optimizer_info.setWordWrap(True)
         optimizer.addWidget(self.optimizer_info)
         opts=QFormLayout()
-        self.autopilot_mode=QComboBox(); self.autopilot_mode.addItems(list(PRESETS))
+        self.autopilot_mode=QComboBox(); self.autopilot_mode.addItems(list(PRESETS)); self.autopilot_mode.setCurrentText("Balanced")
         opts.addRow("AutoPilot profile",self.autopilot_mode)
         self.memory_key=QLineEdit(); self.memory_key.setPlaceholderText("Optional toolchain / driver / workload identity")
         opts.addRow("Optimization memory key",self.memory_key)
@@ -1000,7 +1001,7 @@ class Studio(QMainWindow):
         optimizer.addLayout(opts)
         action(optimizer,"Review / edit experiment and mutation configuration",self.review_configuration)
         self.resume_button=action(optimizer,"Resume selected run",lambda:self.optimize(resume=True))
-        self.optimizer_button=action(optimizer,"Start Optimization",lambda:self.optimize())
+        self.optimizer_button=action(optimizer,"Optimize",lambda:self.optimize())
         self.optimizer_button.setObjectName("primary")
         optimizer_results.addWidget(label("Experiment queue","section"))
         queue_row=QHBoxLayout()
@@ -1073,8 +1074,8 @@ class Studio(QMainWindow):
         stages=(
             ("Connect GitHub or import a local project","Sign in using the GitHub account button, or import a trusted source folder, ZIP or repository.","Projects"),
             ("Check your tools","Review detected Git, Python, compilers and SDKs. Only install trusted project dependencies.","Settings"),
-            ("Discover optimization sites","Scan the committed revision. Review the proposed build, correctness tests and available benchmark workload.","Discovery"),
-            ("Approve a reproducible workload","Configure commands and mutation sites, then choose a bounded AutoPilot mode.","Optimizer"),
+            ("Automatic configuration","After cloning, Catalyst selects a pinned local plan when supported. Resolve any clearly listed blockers in Discovery.","Discovery"),
+            ("Optimize","Click Optimize and approve the displayed build, test and benchmark commands. No JSON editing is needed for supported projects.","Optimizer"),
             ("Monitor the experiment","Watch candidate build, validation and benchmark evidence. Stop at a safe boundary if necessary.","Live Monitor"),
             ("Review and publish","Compare original and candidate results on Dashboard. Export a verified patch or explicitly publish a new branch and pull request.","Patch Review"))
         saved=read_json(self.store/"tutorial.json",[]) or []
@@ -1129,6 +1130,7 @@ class Studio(QMainWindow):
         self.dashboard_project.setText("Project: "+p.get("name","No project selected"))
         auto=p.get("auto_configuration",{})
         readiness=("Ready to optimize" if auto.get("ready") else "Blocked: "+"; ".join(auto.get("blockers",[]))) if auto else "Configure selected project"
+        if not auto and p.get("config") and p.get("mutations"): readiness="Manual configuration · preflight required"
         self.project_overview.setText("Revision: "+str(p.get("import_baseline","Not pinned"))+" · Branch: "+str(p.get("github_branch","Local"))+" · "+readiness)
         for context in self.context_labels.values():
             context.setText("Workspace: "+p.get("name","No project selected"))
@@ -1547,8 +1549,12 @@ class Studio(QMainWindow):
                 p[key]=str(path)
             if self.discovery.get("baseline") and self.discovery.get("proposed_manifest"):
                 self.baseline_input.setText(self.discovery["baseline"])
+            from integration.autoconfig import validate_plan
+            sha=validate_plan(p["repo"],self.baseline_input.text().strip() or "HEAD",p["config"],p["mutations"])
+            p["auto_configuration"]={"ready":True,"baseline":sha,"blockers":[],"manual":True}
+            self.baseline_input.setText(sha)
             self.save_projects(); self.refresh_page_context()
-            self.status.setText("● Reviewed configuration saved; engine validates on launch")
+            self.status.setText("● Reviewed configuration saved; ready to optimize")
         except (ValueError,OSError,TypeError,AttributeError) as exc:
             QMessageBox.warning(self,"Configuration not saved",str(exc))
 
@@ -1843,6 +1849,9 @@ class Studio(QMainWindow):
                 self.use_profile.setChecked(True)
                 self.use_saved_config.setChecked(True)
                 self.save_projects()
+        if self.mode=="Discovery" and code!=0 and self.project:
+            self.project.update(config="",mutations="",auto_configuration={"ready":False,"blockers":["Automatic configuration failed; inspect engine output and rescan."]})
+            self.save_projects()
         if self.mode=="Discovery" and self.active_plan and code==0:
             self.discovery=read_json(self.active_plan/"discovery.json",{}) or {}
             (self.active_plan.parent/"latest.json").write_text(json.dumps(self.discovery),encoding="utf-8")
@@ -1867,6 +1876,8 @@ class Studio(QMainWindow):
         if not advance: self.queue_running=False
         self.finish_dashboard_result(code,"Stopped" if stopped and code==0 else None)
         self.status.setText("● Stopped safely — review report" if stopped and code==0 else ("● Engine ready" if code==0 else f"● Run failed (exit {code}) — see log"))
+        if self.mode=="Discovery" and code==0:
+            self.status.setText("● Ready to optimize" if self.discovery.get("auto_configuration",{}).get("ready") else "● Configuration blocked — see Discovery")
         self.refresh_page_context()
         self.start.setEnabled(True)
         self.combo.setEnabled(True)
@@ -2023,7 +2034,7 @@ def main():
                 z.writestr("fixture-main/app.py","print(42)\n")
             window.begin_project_import({"name":"ZIP fixture","source":str(archive),"config":"","mutations":""})
             deadline=time.monotonic()+90
-            while window.mode and time.monotonic()<deadline:
+            while (window.mode or not (window.project or {}).get("auto_configuration")) and time.monotonic()<deadline:
                 app.processEvents()
                 time.sleep(0.02)
             assert window.mode is None and window.project and window.project["source_kind"]=="zip",window.log.toPlainText()
