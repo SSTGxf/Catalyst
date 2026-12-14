@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QFrame, QLabel, QPushButton, QVBoxLayout,
     QHBoxLayout, QGridLayout, QComboBox, QProgressBar, QTableWidget, QTableWidgetItem,
     QHeaderView, QPlainTextEdit, QFileDialog, QDialog, QDialogButtonBox, QFormLayout,
-    QLineEdit, QMessageBox, QScrollArea, QSizePolicy, QMenu, QStackedWidget, QSpinBox
+    QLineEdit, QMessageBox, QScrollArea, QSizePolicy, QMenu, QStackedWidget, QSpinBox, QCheckBox
 )
 from .model import read_json, load_run, patch_text
 
@@ -204,28 +204,44 @@ class ProjectDialog(QDialog):
     def __init__(self, parent, project=None):
         super().__init__(parent)
         self.setWindowTitle("Catalyst project")
-        self.resize(650,240)
+        self.resize(780,300)
         form = QFormLayout(self)
         self.fields = {}
-        for key, caption in (("name","Project name"),("repo","Trusted local repository"),
+        for key, caption in (("name","Project name"),("source","Trusted project source"),
                              ("config","Reviewed experiment JSON"),("mutations","Reviewed mutation JSON")):
-            edit = QLineEdit((project or {}).get(key,""))
+            edit = QLineEdit((project or {}).get(key,(project or {}).get("repo","") if key=="source" else ""))
             self.fields[key] = edit
             row = QHBoxLayout()
             row.addWidget(edit)
-            if key != "name":
-                b = QPushButton("Browse")
+            if key == "source":
+                edit.setPlaceholderText("Folder, ZIP, source file or https://github.com/owner/repo")
+                for caption_text,which in (("Folder","folder"),("File / ZIP","file")):
+                    b=QPushButton(caption_text)
+                    b.clicked.connect(lambda checked=False,k=which: self.browse(k))
+                    row.addWidget(b)
+            elif key != "name":
+                b=QPushButton("Browse")
                 b.clicked.connect(lambda checked=False,k=key: self.browse(k))
                 row.addWidget(b)
             form.addRow(caption,row)
+        self.refresh_source=QCheckBox("Re-import source to create a fresh snapshot")
+        if project: form.addRow(self.refresh_source)
+        hint=QLabel("Imports do not build or run project code. Review experiment and mutation configurations before optimization.")
+        hint.setWordWrap(True)
+        form.addRow(hint)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         form.addRow(buttons)
 
     def browse(self, key):
-        path = QFileDialog.getExistingDirectory(self,"Repository") if key=="repo" else QFileDialog.getOpenFileName(self,"JSON configuration","","JSON (*.json)")[0]
-        if path: self.fields[key].setText(path)
+        if key=="folder":
+            path=QFileDialog.getExistingDirectory(self,"Select Git repository or source folder")
+        elif key=="file":
+            path=QFileDialog.getOpenFileName(self,"Select ZIP or source file","","ZIP archives (*.zip);;Source files (*.py *.cpp *.c *.h *.hpp *.rs *.cs *.js *.ts *.hlsl *.glsl *.comp);;All files (*)")[0]
+        else:
+            path=QFileDialog.getOpenFileName(self,"JSON configuration","","JSON (*.json)")[0]
+        if path: self.fields["source" if key in ("folder","file") else key].setText(path)
     def data(self):
         return {k:v.text().strip() for k,v in self.fields.items()}
 
@@ -253,6 +269,7 @@ class Studio(QMainWindow):
         self.proc.errorOccurred.connect(self.process_error)
         self.mode = None
         self.pending_launch=False
+        self.pending_import=None
         self.started_at=None
         self.last_gpu_sample=time.monotonic()
         self.gpu_process=QProcess(self)
@@ -276,7 +293,7 @@ class Studio(QMainWindow):
         brandbox.addWidget(label("Optimization Engine for High-Performance Computing","muted"))
         top.addLayout(brandbox)
         top.addStretch()
-        top.addWidget(label("v0.8.3  •  reliability","muted"))
+        top.addWidget(label("v0.8.4  •  project imports","muted"))
         top.setContentsMargins(12,4,12,4)
         outer.addLayout(top)
         body = QHBoxLayout()
@@ -463,7 +480,7 @@ class Studio(QMainWindow):
     def select_project(self,index):
         if self.mode or self.proc.state()!=QProcess.ProcessState.NotRunning:
             self.combo.blockSignals(True)
-            self.combo.setCurrentIndex(self.projects.index(self.project))
+            self.combo.setCurrentIndex(self.projects.index(self.project) if self.project in self.projects else -1)
             self.combo.blockSignals(False)
             return
         self.project=self.projects[index] if 0<=index<len(self.projects) else None
@@ -496,23 +513,65 @@ class Studio(QMainWindow):
     def add_project(self,edit=False):
         if self.mode or self.proc.state()!=QProcess.ProcessState.NotRunning:
             return
-        dialog=ProjectDialog(self,self.project if edit else None)
+        previous=self.project if edit else None
+        dialog=ProjectDialog(self,previous)
         if dialog.exec()!=QDialog.DialogCode.Accepted: return
         p=dialog.data()
-        if not p["name"] or not Path(p["repo"]).is_dir() or not p["repo"]:
-            QMessageBox.warning(self,"Project","Provide a name and an existing local directory.")
+        if not p["name"] or not p["source"]:
+            QMessageBox.warning(self,"Project","Provide a name and a source folder, ZIP, file or GitHub HTTPS URL.")
             return
-        for key in ("repo","config","mutations"):
-            if p[key]: p[key]=str(Path(p[key]).expanduser().resolve())
-        if edit and self.project:
-            self.project.update(p)
-            i=self.projects.index(self.project)
+        for key in ("config","mutations"):
+            if p[key]:
+                path=Path(p[key]).expanduser().resolve()
+                if not path.is_file():
+                    QMessageBox.warning(self,"Project","Configuration file does not exist: "+str(path))
+                    return
+                p[key]=str(path)
+        if previous and previous.get("source")==p["source"] and not dialog.refresh_source.isChecked() and Path(previous["repo"]).is_dir():
+            previous.update(p)
+            self.save_projects()
+            self.refresh_projects(self.projects.index(previous))
+            return
+        if QMessageBox.question(self,"Import trusted project",
+                "Catalyst will prepare the selected source. GitHub URLs require network access. Folder, ZIP and file imports create independent snapshots; your original source is not edited. No build or test command is run during import. Continue?")!=QMessageBox.StandardButton.Yes:
+            return
+        self.begin_project_import(p,previous)
+
+    def begin_project_import(self,p,previous=None):
+        if self.mode or self.proc.state()!=QProcess.ProcessState.NotRunning: return
+        destination=self.store/"imports"/uuid.uuid4().hex
+        self.pending_import=(dict(p),previous,destination)
+        self.navigate("Live Monitor")
+        self.launch("Import",["--import-source",p["source"],"--import-dir",str(destination)])
+
+    def complete_project_import(self,code):
+        pending=self.pending_import
+        self.pending_import=None
+        if not pending or code!=0:
+            self.status.setText("● Import failed — see log")
+            return None
+        p,previous,destination=pending
+        receipt=read_json(destination/"import.json",{}) or {}
+        if not receipt.get("repo") or not Path(receipt["repo"]).is_dir() or not receipt.get("baseline"):
+            self.status.setText("● Import receipt invalid — project not saved")
+            return None
+        p.update(source=receipt["source"],repo=receipt["repo"],source_kind=receipt["kind"],
+                 import_baseline=receipt["baseline"],import_receipt=str(destination/"import.json"))
+        if previous is not None:
+            previous.update(p)
+            i=self.projects.index(previous)
         else:
             p["id"]=uuid.uuid4().hex
             self.projects.append(p)
             i=len(self.projects)-1
         self.save_projects()
-        self.refresh_projects(i)
+        self.baseline_input.setText("HEAD")
+        self.log.appendPlainText("\nImported "+receipt["kind"]+" source. Review configurations before running.")
+        for warning in receipt.get("warnings",[]): self.log.appendPlainText(warning)
+        for kind,paths in receipt.get("suggestions",{}).items():
+            for path in paths: self.log.appendPlainText("Suggested "+kind+" (review before selecting): "+path)
+        self.status.setText("● Project imported — review configuration")
+        return i
 
     def build_pages(self):
         self.context_labels={}
@@ -535,7 +594,7 @@ class Studio(QMainWindow):
             layout.addWidget(b)
             return b
         projects=page("Projects","Import local repositories and manage reviewed experiment settings.")
-        self.project_table=table(["Project","Repository","Experiment configuration","Mutation configuration"])
+        self.project_table=table(["Project","Source / type","Experiment configuration","Mutation configuration"])
         self.project_table.cellClicked.connect(lambda row,col:self.combo.setCurrentIndex(row))
         projects.addWidget(self.project_table,1)
         actions=QHBoxLayout()
@@ -646,9 +705,9 @@ class Studio(QMainWindow):
         p=self.project or {}
         for context in self.context_labels.values():
             context.setText("Workspace: "+p.get("name","No project selected"))
-        fill(self.project_table,[(x["name"],x["repo"],x.get("config",""),x.get("mutations","")) for x in self.projects])
+        fill(self.project_table,[(x["name"],(x.get("source_kind","git")+": "+x.get("source",x["repo"])),x.get("config",""),x.get("mutations","")) for x in self.projects])
         if self.project: self.project_table.selectRow(self.projects.index(self.project))
-        self.optimizer_info.setText("Repository: "+p.get("repo","Import a project first")+"\nExperiment: "+p.get("config","Not configured")+"\nMutations: "+p.get("mutations","Not configured"))
+        self.optimizer_info.setText("Source: "+p.get("source",p.get("repo","Import a project first"))+"\nRepository: "+p.get("repo","Import a project first")+"\nExperiment: "+p.get("config","Not configured")+"\nMutations: "+p.get("mutations","Not configured"))
         self.discovery_path.setText("Discovery plan: "+str(self.active_plan) if self.active_plan else "Scan the selected project to generate a plan.")
         self.refresh_page_state()
 
@@ -711,6 +770,7 @@ class Studio(QMainWindow):
         if any(p.state()!=QProcess.ProcessState.NotRunning for p in (self.inventory,self.gpu_process)):
             if time.monotonic()>=self.launch_deadline:
                 self.pending_launch=False
+                self.pending_import=None
                 message="Hardware probe did not finish within 35 seconds. Experiment was not started; retry after the probe exits."
                 self.log.appendPlainText(message)
                 if self.folder and self.mode=="Optimization":
@@ -868,6 +928,16 @@ class Studio(QMainWindow):
 
     def finished(self,code,status):
         self.log_output()
+        if self.mode=="Import":
+            index=self.complete_project_import(code)
+            self.mode=None
+            self.start.setEnabled(True)
+            self.combo.setEnabled(True)
+            self.last_gpu_sample=0
+            if index is not None: self.refresh_projects(index)
+            self.refresh_page_context()
+            self.refresh()
+            return
         if self.mode=="Discovery" and self.active_plan and code==0:
             self.discovery=read_json(self.active_plan/"discovery.json",{}) or {}
             (self.active_plan.parent/"latest.json").write_text(json.dumps(self.discovery),encoding="utf-8")

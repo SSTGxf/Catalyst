@@ -60,10 +60,11 @@ class Budget:
 def copy_file(src,dst,budget,parts):
     if is_link(src) or not stat.S_ISREG(src.lstat().st_mode):
         raise ValueError("Non-regular project file: "+str(src))
-    budget.register(parts,False,src.stat().st_size)
+    size=src.stat().st_size
+    budget.register(parts,False,size)
     dst.parent.mkdir(parents=True,exist_ok=True)
     with src.open("rb") as inp, dst.open("xb") as out:
-        remaining=src.stat().st_size
+        remaining=size
         while True:
             chunk=inp.read(1024*1024)
             if not chunk: break
@@ -75,7 +76,8 @@ def copy_file(src,dst,budget,parts):
         dst.chmod(0o755)
 
 def copy_folder(source,target,budget):
-    for root,dirs,names in os.walk(source,followlinks=False):
+    def walk_error(error): raise error
+    for root,dirs,names in os.walk(source,followlinks=False,onerror=walk_error):
         root=Path(root)
         relative=root.relative_to(source)
         for name in list(dirs):
