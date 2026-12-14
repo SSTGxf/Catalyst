@@ -2,7 +2,7 @@
 
 An experimental, evidence-driven software optimization engine.
 
-Catalyst v0.6.7 builds on isolated Git revision benchmarking with optional process telemetry, Python function profiling, call graphs and evidence-based optimization suggestions. Opt-in mutation search now generates constrained source variants in disposable clones and exports reviewable patches. GPU objectives now drive bounded GLSL variants with repeated, matched captures and independent confirmation. Optional differential output, numerical, image, memory, repeated-workload and secondary regression gates reject incorrect candidates before timing. It does not claim to prove program equivalence.
+Catalyst v0.6.9 builds on isolated Git revision benchmarking with optional process telemetry, Python function profiling, call graphs and evidence-based optimization suggestions. Opt-in mutation search now generates constrained source variants in disposable clones and exports reviewable patches. GPU objectives now drive bounded GLSL variants with repeated, matched captures and independent confirmation. Optional differential output, numerical, image, memory, repeated-workload and secondary regression gates reject incorrect candidates before timing. It does not claim to prove program equivalence.
 
 ## Quick start
 
@@ -163,6 +163,14 @@ python native/vulkan/compare_strategies.py --probe gpu-build/Release/catalyst_vk
 
 The study pins a baseline and compares exhaustive and adaptive trials with the same capture settings, preserving failed runs and reporting confirmed performance and experimental cost.
 
+## Project integration and recovery (v0.6.9)
+
+```powershell
+python catalyst.py --repo F:/project --discover --plan-dir discovery-run
+```
+
+Discovery inspects a pinned committed Git tree without running project code, identifies build/test/benchmark candidates and dependencies, and writes proposed configuration and mutation plans where sufficient information exists. Review and approve these plans before execution. Matching Python profile evidence can guide marked-site selection. Progressive adaptive depth, baseline drift guards, checkpoint recovery with fresh confirmation, optional finalist rechecks and validated edit consolidation strengthen search reliability. Existing ccache/sccache can be proposed for CMake; unchecked build artifacts are never reused. See [v0.6.9 integration and validation](docs/v0.6.9.md).
+
 ## Roadmap
 
 - v0.1 — isolated builds, tests, repeated wall-clock benchmarks and JSON reports
@@ -179,7 +187,8 @@ The study pins a baseline and compares exhaustive and adaptive trials with the s
 - v0.6.0 — bounded multi-change search foundation (CI passed; operator-reported physical RX 5700 XT experiment confirmed six candidates)
 - v0.6.1–0.6.3 — explicit parameter spaces, randomized/adaptive search and toolchain/measurement improvements (CI passed)
 - v0.6.4–0.6.5 — confirmed interaction analysis, cross-vendor discovery, probe capability constraints, NVIDIA telemetry and frame-time objective (CI passed; Muse-reported RX 5700 XT exhaustive and adaptive physical results passed; live frame capture pending)
-- v0.6.6–0.6.7 — constrained Pareto optimization, persistent experiment ledger, historical priors, bounded budgets and multi-seed strategy study (fresh verification pending)
-- v0.6.8+ — production engine integration and broader physical validation
+- v0.6.6–0.6.7 — constrained Pareto optimization, persistent experiment ledger, historical priors, bounded budgets and multi-seed strategy study (hotfix CI passed; operator-reported physical GPU validation passed)
+- v0.6.8–0.6.9 — read-only project discovery, proposed configs, profile-guided search, checkpoint recovery, drift guards, finalist rechecks and bounded consolidation (fresh verification pending)
+- v0.7+ — broader source transformation, production workload integration and physical validation
 
 No license has been selected yet.
