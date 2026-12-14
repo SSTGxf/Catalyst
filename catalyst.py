@@ -388,9 +388,9 @@ def main():
             from runtime.compare import comparison
             if args.runtime_pinyon:
                 if not args.report or Path(args.report).exists(): raise ValueError("Native Pinyon requires a new report path")
-                from runtime.pinyon import run
+                from runtime.pinyon import run as run_pinyon
                 path=Path(args.report)
-                result=run(json.loads(Path(args.runtime_pinyon).read_text(encoding="utf-8")),path.parent/(path.stem+"-native"))
+                result=run_pinyon(json.loads(Path(args.runtime_pinyon).read_text(encoding="utf-8")),path.parent/(path.stem+"-native"))
                 with path.open("x",encoding="utf-8") as f: json.dump(result,f,indent=2,allow_nan=False)
                 print(json.dumps(result,indent=2,allow_nan=False))
                 return 0 if result["status"] in ("baseline_only","reviewable_compiler_profile") else 1
