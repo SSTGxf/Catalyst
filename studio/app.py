@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 from .model import read_json, load_run, patch_text, visual_parity
 from .native_results import history as native_history, remember as remember_native, load_summary as native_summary
+from . import results as dashboard_results
 
 ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
 FROZEN = getattr(sys, "frozen", False)
@@ -294,6 +295,9 @@ class Studio(QMainWindow):
         self.discovery = {}
         self.run_data = {}
         self.native_rows=[]
+        self.result_entries=[]
+        self.active_result=None
+        self.result_warning=""
         self.pinyon_report=None
         self.pinyon_stage=""
         self.pinyon_log_tail=""
@@ -414,6 +418,39 @@ class Studio(QMainWindow):
             quick.addWidget(button,i//3,i%3)
             self.dashboard_actions[name] = button
         main.addLayout(quick)
+        results_panel, rl=panel("All experiment results")
+        self.results_status=label("All projects and standalone tests · newest first","muted")
+        self.results_status.setWordWrap(True)
+        rl.addWidget(self.results_status)
+        controls=QHBoxLayout()
+        self.results_filter=QComboBox()
+        self.results_filter.addItems(["All tests",*dashboard_results.MODES])
+        self.results_filter.currentIndexChanged.connect(self.filter_results)
+        controls.addWidget(self.results_filter,1)
+        reload_results=QPushButton("Refresh results")
+        reload_results.clicked.connect(lambda:self.reload_results())
+        controls.addWidget(reload_results)
+        rl.addLayout(controls)
+        self.results_table=table(["When","Test","Target","Execution"])
+        self.results_table.setMinimumHeight(180)
+        self.results_table.setMaximumHeight(240)
+        self.results_table.currentCellChanged.connect(lambda *_:self.show_result())
+        rl.addWidget(self.results_table)
+        self.result_outcome=label("Select a test to inspect its measurements.","metric")
+        self.result_outcome.setWordWrap(True)
+        rl.addWidget(self.result_outcome)
+        self.result_metrics=table(["Metric / candidate","Original","Candidate","Change %","Evidence / decision"])
+        self.result_metrics.setMinimumHeight(200)
+        rl.addWidget(self.result_metrics)
+        actions=QHBoxLayout()
+        self.result_report_button=QPushButton("View full report / test evidence")
+        self.result_report_button.clicked.connect(self.view_result_report)
+        actions.addWidget(self.result_report_button)
+        self.result_log_button=QPushButton("View engine output")
+        self.result_log_button.clicked.connect(self.view_result_log)
+        actions.addWidget(self.result_log_button)
+        rl.addLayout(actions)
+        main.addWidget(results_panel)
         self.native_panel, nl=panel("P  Native experiments · Pinyon")
         native_controls=QHBoxLayout()
         self.native_picker=QComboBox()
@@ -538,6 +575,7 @@ class Studio(QMainWindow):
         self.build_pages()
         self.reload_native()
         self.refresh_projects()
+        self.reload_results()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh)
         self.timer.start(1500)
@@ -952,6 +990,10 @@ class Studio(QMainWindow):
         else:
             self.progress_info.setText(f"Completed candidates: {len(self.run_data.get('rows',[]))} · Elapsed: {elapsed}s · {budget.get('stop_reason','Running' if busy else 'Idle')}")
         self.live_status.setText(self.status.text())
+        if self.mode:
+            self.results_status.setText(self.status.text()+" · "+str(elapsed)+"s · "+self.result_warning)
+        else:
+            self.results_status.setText("All projects and standalone tests · newest first"+(" · "+self.result_warning if self.result_warning else ""))
         self.optimizer_plot.data=self.run_data
         self.optimizer_plot.update()
         fill(self.hardware_detail,[(name,value.text(),str(bar.value())+"%" if not bar.isHidden() else "Unavailable") for name,(value,bar) in self.hw.items()])
@@ -967,6 +1009,7 @@ class Studio(QMainWindow):
         self.nav_scroll.ensureWidgetVisible(self.nav[name],0,12)
         self.refresh_page_context()
         if name=="Hardware": self.refresh_inventory()
+        if name=="Dashboard" and not self.mode: self.reload_results()
 
     def open_run(self):
         if self.mode or self.proc.state()!=QProcess.ProcessState.NotRunning or not self.project: return
@@ -980,6 +1023,13 @@ class Studio(QMainWindow):
         self.mode=mode
         self.started_at=time.monotonic()
         self.log.clear()
+        if mode in dashboard_results.MODES:
+            try:
+                self.active_result=dashboard_results.begin(self.store,mode,args,self.project or {})
+                self.results_filter.setCurrentIndex(0)
+                self.reload_results(self.active_result["id"])
+            except OSError as exc:
+                self.result_warning="Could not save dashboard history: "+str(exc)
         if self.folder and mode=="Optimization":
             (self.folder/"engine.log").write_text("",encoding="utf-8")
             self.hw["GPU"][1].hide()
@@ -1004,6 +1054,7 @@ class Studio(QMainWindow):
                 if self.folder and self.mode=="Optimization":
                     (self.folder/"engine.log").write_text(message,encoding="utf-8")
                 self.status.setText("● Hardware probe timeout — experiment not started")
+                self.finish_dashboard_result(-1,"Not started — hardware probe timeout")
                 self.mode=None
                 self.start.setEnabled(True)
                 self.combo.setEnabled(True)
@@ -1017,6 +1068,98 @@ class Studio(QMainWindow):
         self.status.setText("● "+self.mode+" running")
         self.proc.start()
         self.refresh_page_state()
+
+    def reload_results(self, selected=None):
+        self.result_entries=dashboard_results.history(self.store,self.projects,
+            self.active_result["id"] if self.active_result else None)
+        self.filter_results(selected=selected)
+
+    def selected_result(self):
+        i=self.results_table.currentRow()
+        return self.visible_results[i] if 0<=i<len(getattr(self,"visible_results",[])) else None
+
+    def filter_results(self,*_,selected=None):
+        old=self.selected_result()
+        selected=selected or (old["id"] if old else None)
+        kind=self.results_filter.currentText()
+        self.visible_results=[r for r in self.result_entries if kind=="All tests" or r["mode"]==kind]
+        self.results_table.blockSignals(True)
+        fill(self.results_table,[(datetime.fromtimestamp(r["timestamp"]).strftime("%Y-%m-%d %H:%M"),
+             r["mode"],r.get("target") or Path(r.get("path","")).parent.name,r["state"]) for r in self.visible_results])
+        if self.visible_results:
+            i=next((i for i,r in enumerate(self.visible_results) if r["id"]==selected),0)
+            self.results_table.setCurrentCell(i,0)
+        self.results_table.blockSignals(False)
+        self.show_result()
+
+    def show_result(self):
+        entry=self.selected_result()
+        self.result_report_button.setEnabled(bool(entry and entry.get("path")))
+        self.result_log_button.setEnabled(bool(entry and (entry.get("log") or
+            (self.active_result and entry["id"]==self.active_result["id"]) or
+            (entry["mode"]=="Optimization" and entry.get("path") and
+             (Path(entry["path"]).parent/"engine.log").is_file()))))
+        if not entry:
+            self.result_outcome.setText("No tests recorded yet.")
+            fill(self.result_metrics,[])
+            return
+        try:
+            outcome,rows,_=dashboard_results.details(entry)
+        except (OSError,ValueError,TypeError,AttributeError,KeyError) as exc:
+            outcome="Report unavailable: "+str(exc)
+            rows=[]
+        self.result_outcome.setText(entry["mode"]+" · "+outcome+" · "+entry["state"])
+        fill(self.result_metrics,rows)
+
+    def finish_dashboard_result(self,code,state=None):
+        if not self.active_result: return
+        entry=self.active_result
+        self.active_result=None
+        try:
+            dashboard_results.finish(self.store,entry,code,self.log.toPlainText(),state)
+            self.reload_results(entry["id"])
+        except OSError as exc:
+            self.result_warning="Could not save dashboard history: "+str(exc)
+
+    def result_dialog(self,title,text):
+        dialog=QDialog(self)
+        dialog.setWindowTitle(title)
+        dialog.resize(980,680)
+        layout=QVBoxLayout(dialog)
+        editor=QPlainTextEdit()
+        editor.setReadOnly(True)
+        editor.setPlainText(text)
+        layout.addWidget(editor)
+        close=QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        close.rejected.connect(dialog.reject)
+        layout.addWidget(close)
+        dialog.exec()
+
+    def view_result_report(self):
+        entry=self.selected_result()
+        if not entry: return
+        try:
+            _,_,report=dashboard_results.details(entry)
+            text=json.dumps(report,indent=2,ensure_ascii=False) if report is not None else "No report was produced."
+            if len(text)>2_000_000:
+                text=text[:2_000_000]+"\n[Preview limited. Full evidence remains at the path above.]"
+            self.result_dialog("Test evidence","Report: "+entry.get("path","")+"\n\n"+text)
+        except (OSError,ValueError,TypeError,AttributeError,KeyError) as exc:
+            self.result_dialog("Test evidence",str(exc))
+
+    def view_result_log(self):
+        entry=self.selected_result()
+        if not entry: return
+        if self.active_result and entry["id"]==self.active_result["id"]:
+            text=self.log.toPlainText()
+        else:
+            path=entry.get("log") or str(Path(entry.get("path","")).parent/"engine.log")
+            try:
+                with Path(path).open("rb") as f:
+                    f.seek(max(0,Path(path).stat().st_size-250000))
+                    text=f.read().decode("utf-8",errors="replace")
+            except OSError: text="No saved engine output is available."
+        self.result_dialog("Engine output",text)
 
     def refresh_benchmark_history(self):
         from benchmarking.history import history
@@ -1181,6 +1324,7 @@ class Studio(QMainWindow):
         try:
             remember_native(self.store,path)
             self.reload_native(Path(path).resolve())
+            self.reload_results()
         except OSError as exc: QMessageBox.warning(self,"Report index",str(exc))
 
     def view_native(self):
@@ -1391,6 +1535,7 @@ class Studio(QMainWindow):
         self.log_output()
         if self.mode=="Import":
             index=self.complete_project_import(code)
+            self.finish_dashboard_result(code if index is not None else -1)
             self.mode=None
             self.start.setEnabled(True)
             self.combo.setEnabled(True)
@@ -1426,6 +1571,7 @@ class Studio(QMainWindow):
             if detail:
                 self.log.appendPlainText("\nBaseline failure: "+str(detail))
                 with (self.folder/"engine.log").open("a",encoding="utf-8") as log: log.write("\nBaseline failure: "+str(detail))
+        self.finish_dashboard_result(code,"Stopped" if stopped and code==0 else None)
         self.status.setText("● Stopped safely — review report" if stopped and code==0 else ("● Engine ready" if code==0 else f"● Run failed (exit {code}) — see log"))
         self.refresh_page_context()
         self.start.setEnabled(True)
@@ -1505,6 +1651,9 @@ class Studio(QMainWindow):
             self.patch_picker.setCurrentIndex(max(0,i))
             self.patch_picker.blockSignals(False)
             self._last_rows=rows
+            selected=self.selected_result()
+            if self.active_result and self.mode=="Optimization" and selected and selected["id"]==self.active_result["id"]:
+                self.show_result()
         self.render_patch()
         self.refresh_page_state()
 

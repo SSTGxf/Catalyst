@@ -24,6 +24,10 @@ with tempfile.TemporaryDirectory() as td:
     assert "Baseline measured" in w.native_status.text()
     assert w.native_metrics.item(0,1).text()=="49.00 Hz"
     assert w.native_metrics.item(0,2).text()=="—"
+    w.reload_results()
+    assert w.results_table.rowCount()==1
+    assert w.result_metrics.item(0,0).text()=="Presentation rate"
+    assert w.result_metrics.item(0,2).text()=="—"
     w.projects=[{"id":"test","name":"Fixture","repo":td,"config":"","mutations":""}]
     w.save_projects()
     w.refresh_projects(0)
@@ -80,4 +84,6 @@ with tempfile.TemporaryDirectory() as td:
     assert w.mode is None and w.project["source_kind"]=="file",w.log.toPlainText()
     assert (Path(w.project["repo"])/source.name).read_text()=="print(42)\n"
     assert not w.project["config"]
+    assert w.selected_result()["mode"]=="Import"
+    assert w.selected_result()["state"]=="Completed"
     w.close()
