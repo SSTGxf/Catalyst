@@ -22,7 +22,7 @@ class Edit:
     stop: int
     replacement_lines: tuple
 
-RULES = ("cpp_unroll", "python_range_sum", "glsl_define", "cpp_define", "hlsl_define", "cpp_constexpr", "python_int", "glsl_lds_padding", "python_auto_range_sum", "python_auto_copy_len", "python_auto_invariant", "cpp_simd_hint", "cpp_cache_block", "cmake_compiler_option")
+RULES = ("cpp_unroll", "python_range_sum", "glsl_define", "cpp_define", "hlsl_define", "cpp_constexpr", "python_int", "glsl_lds_padding", "python_auto_range_sum", "python_auto_copy_len", "python_auto_invariant", "cpp_simd_hint", "cpp_cache_block", "cmake_compiler_option", "cmake_ipo")
 CPP = {".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".hh"}
 
 def _python_comments(text):
@@ -85,6 +85,13 @@ def generate_edits(path, original, rules):
                 if len(set(choices))>=2 and current in choices and (set(choices)<=gcc or set(choices)<=msvc):
                     for option in sorted(set(choices)-{current}):
                         yield Edit(path,"cmake_compiler_option_"+option[1:],i+1,i+1,i+2,(target[1]+option+target[3],))
+    if "cmake_ipo" in rules and PurePosixPath(path).name=="CMakeLists.txt":
+        for i,line in enumerate(lines[:-1]):
+            if line.strip()!="# catalyst:ipo": continue
+            match=re.fullmatch(r"([ \t]*set_property\(TARGET[ \t]+[A-Za-z0-9_.+-]+[ \t]+PROPERTY[ \t]+INTERPROCEDURAL_OPTIMIZATION[ \t]+)(ON|OFF)(\)[ \t]*(?:\r?\n)?)",lines[i+1])
+            if match:
+                value="OFF" if match[2]=="ON" else "ON"
+                yield Edit(path,"cmake_ipo_"+value,i+1,i+1,i+2,(match[1]+value+match[3],))
     python_comments = _python_comments(text) if suffix == ".py" else set()
     for i, line in enumerate(lines[:-1]):
         ending = "\r\n" if line.endswith("\r\n") else "\n"

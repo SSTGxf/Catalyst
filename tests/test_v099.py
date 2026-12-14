@@ -18,6 +18,12 @@ class V099Tests(unittest.TestCase):
         self.assertEqual(out["max_wall_seconds"],90)
         self.assertNotIn("history",manifest)
 
+    def test_ipo_rule_opt_in(self):
+        source=b"# catalyst:ipo\nset_property(TARGET app PROPERTY INTERPROCEDURAL_OPTIMIZATION OFF)\n"
+        edits=list(generate_edits("CMakeLists.txt",source,["cmake_ipo"]))
+        self.assertEqual(len(edits),1)
+        self.assertIn(b"ON)",apply_edits(source,edits))
+
     def test_compiler_rule_only_marked_and_same_family(self):
         source=b"# catalyst:compiler -O2 -O3 -Os\ntarget_compile_options(app PRIVATE -O2)\n"
         edits=list(generate_edits("CMakeLists.txt",source,["cmake_compiler_option"]))

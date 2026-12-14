@@ -6,7 +6,7 @@ from pathlib import Path
 from .model import read_json, load_run, number, visual_parity
 from .native_results import summarize
 
-MODES = ("Optimization", "Benchmark", "Runtime", "Discovery", "Import", "Publish", "Legacy native")
+MODES = ("Optimization", "Benchmark", "Runtime", "Discovery", "Profile", "Import", "Publish", "Legacy native")
 
 def save(store, entry):
     root = Path(store)/"dashboard-runs"
@@ -22,7 +22,7 @@ def begin(store, mode, args, project):
     path = arg("--report") or arg("--runtime-record")
     if mode == "Discovery": path = str(Path(arg("--plan-dir"))/"discovery.json")
     if mode == "Import": path = str(Path(arg("--import-dir"))/"import.json")
-    target = project.get("name","") if mode in ("Optimization","Discovery") else ""
+    target = project.get("name","") if mode in ("Optimization","Discovery","Profile") else ""
     if mode == "Import": target = arg("--import-source")
     if mode == "Publish": target = arg("--publish-repository")
     if mode == "Runtime": target = "Replay recording" if "--runtime-record" in args else "Game comparison"
@@ -71,6 +71,7 @@ def history(store, projects=(), active=None):
     for p in (store/"discovery").glob("*/*/discovery.json"): add(p,"Discovery",names.get(p.parent.parent.name,""))
     for p in (store/"imports").glob("*/import.json"): add(p,"Import")
     for p in (store/"publications").glob("*/report.json"): add(p,"Publish")
+    for p in (store/"profiles").glob("*/*/report.json"): add(p,"Profile",names.get(p.parent.parent.name,""))
     return sorted(entries,key=lambda r:r.get("timestamp",0),reverse=True)
 
 def val(v,unit=""):
@@ -151,6 +152,25 @@ def details(entry):
     elif mode=="Runtime" and r:
         row("Recorded input events",len(r.get("events",[])),note="Replay plan, not a performance test")
         row("Replay duration",r.get("seconds"),unit="s")
+    elif mode=="Profile" and r:
+        rev=r.get("revisions",{}).get("baseline",{})
+        status=r.get("benchmark_status",status)
+        n=number(rev.get("median_seconds"))
+        row("Baseline process wall time",n*1000 if n is not None else None,unit="ms")
+        mad=number(rev.get("mad_seconds"))
+        row("Relative timing MAD",change=100*mad/n if n and mad is not None else None,note="Variability")
+        row("Configured tests",note=check(r.get("configured_tests_passed")))
+        row("Validation",note=str(r.get("validation",{}).get("status","Not reported")))
+        prof=rev.get("profiling",{})
+        for function in prof.get("python",{}).get("functions",[])[:50]:
+            share=number(function.get("self_share"))
+            row(str(function.get("function","?")),function.get("self_seconds"),change=share*100 if share is not None else None,
+                note=str(function.get("file",""))+":"+str(function.get("line",""))+" · self-time share",unit="s")
+        telemetry=prof.get("telemetry",{})
+        if telemetry:
+            row("Average observed CPU cores",telemetry.get("average_observed_cpu_cores"),note=str(telemetry.get("status","")))
+        for finding in rev.get("analysis",{}).get("findings",[]):
+            row(str(finding.get("category","Finding")),note=str(finding.get("recommendation","")))
     elif mode=="Discovery" and r:
         for key in ("marked_sites","automatic_sites","static_suggestions","blockers"):
             row(key.replace("_"," ").title(),len(r.get(key,[])),note="Static discovery, not a benchmark")

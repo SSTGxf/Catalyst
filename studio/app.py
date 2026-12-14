@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 from .model import read_json, load_run, patch_text, visual_parity
 from .github_browser import GitHubDialog
 from .autopilot import PRESETS, apply_preset
+from .workbench import WorkloadDialog
 from . import results as dashboard_results
 
 ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
@@ -602,6 +603,7 @@ class Studio(QMainWindow):
             self.combo.blockSignals(False)
             return
         self.project=self.projects[index] if 0<=index<len(self.projects) else None
+        self.use_profile.setChecked(False)
         self.combo.blockSignals(True)
         self.combo.setCurrentIndex(index)
         self.combo.blockSignals(False)
@@ -669,7 +671,7 @@ class Studio(QMainWindow):
         if p.get("source_kind")!="github": return
         if QMessageBox.question(self,"Refresh repository",
             "Create a fresh clone of the selected remote branch? Existing results remain. Review a new plan for the new commit.")!=QMessageBox.StandardButton.Yes: return
-        fresh=dict(p,config="",mutations="")
+        fresh=dict(p,config="",mutations="",profile_report="")
         self.auto_scan_after_import=True
         self.begin_project_import(fresh,p)
 
@@ -838,6 +840,10 @@ class Studio(QMainWindow):
         discovery.addWidget(self.use_saved_config)
         self.discovery_button=action(discovery,"Scan committed project",self.discover)
         self.review_button=action(discovery,"Review and save proposed configuration",self.review_configuration)
+        self.workload_button=action(discovery,"Edit workload commands (no JSON required)",self.edit_workload)
+        self.profile_button=action(discovery,"Measure and profile reviewed baseline",self.profile_baseline)
+        self.use_profile=QCheckBox("Use last measured profile to prioritize eligible sites")
+        discovery.addWidget(self.use_profile)
         self.discovery_path=label("No discovery report yet.","muted")
         self.discovery_path.setWordWrap(True)
         discovery.addWidget(self.discovery_path)
@@ -969,6 +975,9 @@ class Studio(QMainWindow):
         self.discovery_button.setEnabled(bool(self.project) and not busy and not self.queue_running)
         self.optimizer_button.setEnabled(bool(self.project) and not busy and not self.queue_running)
         self.review_button.setEnabled(bool(self.project) and not busy and not self.queue_running)
+        self.workload_button.setEnabled(bool(self.project) and not busy and not self.queue_running)
+        self.profile_button.setEnabled(bool(self.project and self.project.get("config")) and not busy and not self.queue_running)
+        self.use_profile.setEnabled(bool(self.project and self.project.get("profile_report")) and not busy)
         self.resume_button.setEnabled(bool(self.folder and (self.folder/"patches"/"recovery-state.json").is_file() and (self.folder/"run.json").is_file()) and not busy and not self.queue_running)
         self.stop_button.setEnabled(busy and not self.pending_launch and self.mode=="Optimization" and self.folder is not None and not (self.folder/"stop.request").exists())
         self.export_patch_button.setEnabled(bool(self.run_data.get("completed")) and not busy)
@@ -1247,8 +1256,52 @@ class Studio(QMainWindow):
                 args+=["--benchmark-json",json.dumps(command)]
         elif self.use_saved_config.isChecked() and self.project.get("config"): args+=["--config",self.project["config"]]
         if self.compiler_cache.isChecked() and "--config" not in args: args+=["--compiler-cache"]
+        if self.use_profile.isChecked() and self.project.get("profile_report"): args+=["--profile-report",self.project["profile_report"]]
         args+=["--baseline",self.baseline_input.text().strip() or "HEAD"]
         self.launch("Discovery",args)
+
+    def edit_workload(self):
+        if not self.project or self.mode or self.queue_running: return
+        p=self.project
+        cfg=self.discovery.get("proposed_config") or (read_json(p["config"],{}) if p.get("config") else {}) or {}
+        dialog=WorkloadDialog(self,cfg)
+        if dialog.exec()!=QDialog.DialogCode.Accepted: return
+        try:
+            config=dialog.configuration()
+            from catalyst import load_config
+            root=self.store/"configurations"/p["id"]/uuid.uuid4().hex
+            root.mkdir(parents=True)
+            path=root/"config.json"
+            path.write_text(json.dumps(config,indent=2),encoding="utf-8")
+            load_config(path)
+            p["config"]=str(path)
+            self.save_projects()
+            self.use_saved_config.setChecked(True)
+            self.refresh_page_context()
+            self.status.setText("● Workload saved — scan or profile before approving mutations")
+        except (ValueError,OSError,TypeError) as exc:
+            QMessageBox.warning(self,"Invalid workload",str(exc))
+
+    def profile_baseline(self):
+        if not self.project or self.mode or self.queue_running: return
+        p=self.project
+        from .workbench import profile_config
+        try:
+            config_path=Path(p.get("config",""))
+            cfg=profile_config(read_json(config_path),config_path)
+            if QMessageBox.question(self,"Profile trusted workload",
+                "Run the selected project's reviewed build, tests and benchmark plus separate profiling passes? These commands run with your privileges. No source changes will be applied.")!=QMessageBox.StandardButton.Yes: return
+            folder=self.store/"profiles"/p["id"]/uuid.uuid4().hex
+            folder.mkdir(parents=True)
+            config=folder/"config.json"; self.profile_report=folder/"report.json"
+            config.write_text(json.dumps(cfg,indent=2),encoding="utf-8")
+            args=["--repo",p["repo"],"--config",str(config),"--baseline",self.baseline_input.text().strip() or "HEAD",
+                  "--report",str(self.profile_report)]
+            if "windows" in cfg["profiling"]: args+=["--trace-dir",str(folder/"trace")]
+            self.navigate("Live Monitor")
+            self.launch("Profile",args)
+        except (OSError,ValueError,TypeError) as exc:
+            QMessageBox.warning(self,"Baseline profile",str(exc))
 
     def review_configuration(self):
         if not self.project or self.mode or self.proc.state()!=QProcess.ProcessState.NotRunning: return
@@ -1258,7 +1311,7 @@ class Studio(QMainWindow):
         def suggestion(key):
             paths=suggestions.get(key,[])
             return read_json(paths[0],{}) if paths else {}
-        cfg=self.discovery.get("proposed_config") or (read_json(p["config"],{}) if p.get("config") else None) or suggestion("config") or {}
+        cfg=(read_json(p["config"],{}) if self.use_saved_config.isChecked() and p.get("config") else None) or self.discovery.get("proposed_config") or (read_json(p["config"],{}) if p.get("config") else None) or suggestion("config") or {}
         manifest=self.discovery.get("proposed_manifest") or (read_json(p["mutations"],{}) if p.get("mutations") else None) or suggestion("mutations") or {}
         dialog=QDialog(self); dialog.setWindowTitle("Review trusted experiment and mutations"); dialog.resize(900,650)
         layout=QVBoxLayout(dialog)
@@ -1492,6 +1545,15 @@ class Studio(QMainWindow):
         if self.mode=="Benchmark":
             self.refresh_benchmark_history()
             self.app_result.setPlainText(("Report: "+str(self.app_report)+"\n"+self.app_report.read_text(encoding="utf-8")) if code==0 and self.app_report.is_file() else self.log.toPlainText())
+        if self.mode=="Profile" and code==0 and self.project:
+            evidence=read_json(self.profile_report,{}) or {}
+            sha=evidence.get("revisions",{}).get("baseline",{}).get("commit")
+            if evidence.get("benchmark_status")=="completed" and evidence.get("configured_tests_passed") is True and sha:
+                self.project["profile_report"]=str(self.profile_report)
+                self.baseline_input.setText(sha)
+                self.use_profile.setChecked(True)
+                self.use_saved_config.setChecked(True)
+                self.save_projects()
         if self.mode=="Discovery" and self.active_plan and code==0:
             self.discovery=read_json(self.active_plan/"discovery.json",{}) or {}
             (self.active_plan.parent/"latest.json").write_text(json.dumps(self.discovery),encoding="utf-8")

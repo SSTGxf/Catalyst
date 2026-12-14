@@ -3,7 +3,7 @@ import json
 import shutil
 from PySide6.QtCore import QProcess, QProcessEnvironment
 from PySide6.QtWidgets import (QDialog,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,
-    QLineEdit,QComboBox,QPlainTextEdit,QDialogButtonBox)
+    QLineEdit,QComboBox,QPlainTextEdit,QDialogButtonBox,QInputDialog)
 
 class GitHubDialog(QDialog):
     def __init__(self,parent=None):
@@ -29,7 +29,10 @@ class GitHubDialog(QDialog):
         layout.addLayout(row)
         self.filter=QLineEdit(); self.filter.setPlaceholderText("Search accessible repositories"); self.filter.textChanged.connect(self.render); layout.addWidget(self.filter)
         self.repos=QComboBox(); self.repos.currentIndexChanged.connect(self.choose); layout.addWidget(self.repos)
-        self.branch=QLineEdit(); self.branch.setPlaceholderText("Default branch or another branch name"); layout.addWidget(self.branch)
+        branch_row=QHBoxLayout()
+        self.branch=QLineEdit(); self.branch.setPlaceholderText("Default branch or another branch name"); branch_row.addWidget(self.branch,1)
+        self.branch_list=QPushButton("List branches"); self.branch_list.clicked.connect(self.list_branches); branch_row.addWidget(self.branch_list)
+        layout.addLayout(branch_row)
         self.log=QPlainTextEdit(); self.log.setReadOnly(True); self.log.setMaximumBlockCount(200); layout.addWidget(self.log,1)
         self.buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel)
         self.ok=self.buttons.button(QDialogButtonBox.StandardButton.Ok)
@@ -44,6 +47,8 @@ class GitHubDialog(QDialog):
         self.refresh.setEnabled(bool(self.gh) and not busy)
         self.continue_button.setEnabled(self.mode=="login")
         self.ok.setEnabled(not busy and self.repos.currentData() is not None)
+        self.branch_list.setEnabled(not busy and self.repos.currentData() is not None)
+        self.repos.setEnabled(not busy); self.filter.setEnabled(not busy)
     def start(self,mode,args):
         if not self.gh or self.mode: return
         self.mode=mode; self.buffer.clear(); self.log.clear()
@@ -51,6 +56,7 @@ class GitHubDialog(QDialog):
         env.insert("GH_HOST","github.com")
         # Use the user's existing gh credential store, not app-managed tokens.
         if mode!="login": env.insert("GH_PROMPT_DISABLED","1")
+        else: env.remove("GH_PROMPT_DISABLED")
         self.process.setProcessEnvironment(env)
         self.state()
         self.process.start(self.gh,args)
@@ -60,9 +66,12 @@ class GitHubDialog(QDialog):
         self.start("list",["api","--hostname","github.com","--paginate",
             "user/repos?per_page=100&affiliation=owner,collaborator,organization_member&sort=updated",
             "--jq",".[] | {full_name,default_branch,private}"])
+    def list_branches(self):
+        r=self.repos.currentData()
+        if r: self.start("branches",["api","--hostname","github.com","--paginate","repos/"+r["full_name"]+"/branches?per_page=100","--jq",".[].name"])
     def output(self):
         data=bytes(self.process.readAllStandardOutput())
-        if self.mode=="list":
+        if self.mode in ("list","branches"):
             if len(self.buffer)+len(data)>8*1024*1024: self.process.kill(); return
             self.buffer.extend(data)
         else: self.log.insertPlainText(data.decode("utf-8",errors="replace"))
@@ -83,6 +92,12 @@ class GitHubDialog(QDialog):
                 self.log.appendPlainText(f"{len(self.rows)} accessible repositories.")
             except (ValueError,UnicodeError,TypeError):
                 self.log.appendPlainText("Repository response could not be parsed.")
+        elif mode=="branches" and code==0:
+            branches=[line for line in self.buffer.decode("utf-8",errors="replace").splitlines() if line.strip()]
+            if branches:
+                branch,ok=QInputDialog.getItem(self,"Select branch","Repository branch",branches,0,False)
+                if ok: self.branch.setText(branch)
+            else: self.log.appendPlainText("No branches returned.")
         elif code!=0:
             self.log.appendPlainText("GitHub CLI failed. Sign in or inspect the error above.")
         self.state()

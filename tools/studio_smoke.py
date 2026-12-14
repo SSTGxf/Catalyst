@@ -54,6 +54,10 @@ with tempfile.TemporaryDirectory() as td:
     w.navigate("Dashboard")
     assert not w.windowIcon().isNull()
     assert w.strategy.count()==4
+    assert w.autopilot_mode.findText("Evolution")>=0
+    from studio.workbench import parse_commands,render_commands
+    commands=[["C:/path with spaces/app.exe","--test"],["{python}","script.py"]]
+    assert parse_commands(render_commands(commands))==commands
     assert not w.stop_button.isEnabled()
     assert not w.resume_button.isEnabled()
     # Force a hardware process in flight and verify automatic launch.

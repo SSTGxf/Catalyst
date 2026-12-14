@@ -86,6 +86,18 @@ class DiscoveryTests(unittest.TestCase):
         p.write_text(json.dumps(manifest), encoding="utf-8")
         load_manifest(p)
 
+    def test_project_agnostic_sdk_manifest(self):
+        self.put("app.py","def total(n):\n    return sum(range(n))\n")
+        self.put(".catalyst/experiment.json",json.dumps({"test":[["{python}","-c","assert True"]],"benchmark":["{python}","app.py"]}))
+        self.put(".catalyst/mutations.json",json.dumps({"files":["app.py"],"rules":["python_auto_range_sum"],
+            "domains":{"app.py:2":["python_auto_range_sum_formula"]},"max_candidates":1}))
+        sha=self.commit()
+        result=discover(self.repo)
+        self.assertIsNone(result["adapter"])
+        self.assertEqual(result["proposed_manifest"]["expected_baseline"],sha)
+        self.assertEqual(result["proposed_manifest"]["max_candidates"],1)
+        self.assertTrue(result["review_required"])
+
     def test_cargo_test_discovery(self):
         self.put("Cargo.toml","[package]\nname='fixture'\nversion='0.1.0'\n")
         self.put("src/main.rs","fn main() {}\n#[test]\nfn ok() {}\n")
