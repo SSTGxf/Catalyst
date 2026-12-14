@@ -31,7 +31,7 @@ def configure_timing_policy(manifest):
 
 def load_manifest(path):
     data = json.loads(Path(path).read_text(encoding="utf-8"))
-    if not isinstance(data, dict) or set(data) - {"files", "rules", "max_candidates", "max_relative_mad", "min_win_fraction", "max_changes", "strategy", "seed", "pool_size", "domains", "exclude_combinations", "baseline_retries", "measurement_retries", "objectives", "primary_weight", "history", "max_experiments", "max_wall_seconds", "site_priorities", "progressive_depth", "finalists", "consolidate", "max_baseline_drift_percent", "adaptive_sampling", "expected_baseline", "iterative_refinement"}:
+    if not isinstance(data, dict) or set(data) - {"files", "rules", "max_candidates", "max_relative_mad", "min_win_fraction", "max_changes", "strategy", "seed", "pool_size", "domains", "exclude_combinations", "baseline_retries", "measurement_retries", "objectives", "primary_weight", "history", "max_experiments", "max_wall_seconds", "site_priorities", "progressive_depth", "finalists", "consolidate", "max_baseline_drift_percent", "adaptive_sampling", "expected_baseline", "iterative_refinement", "cache_target_bytes"}:
         raise ValueError("Invalid mutation manifest")
     files = data.get("files")
     if not isinstance(files, list) or not files or len(files) > 100 or any(

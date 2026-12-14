@@ -279,6 +279,10 @@ def discover(repo,baseline="HEAD",benchmark=None,build_system=None,compiler_cach
                   "max_candidates":min(12,len(approved) if len(domains)==1 else 12),"strategy":"adaptive",
                   "max_relative_mad":.1,"min_win_fraction":.8,"progressive_depth":True}
         manifest.update(expected_baseline=sha,adaptive_sampling=True,baseline_retries=1,measurement_retries=1,max_relative_mad=.05)
+        if "cpp_cache_block" in rules:
+            from profiling.cpu_cache import cache_inventory,suggested_target
+            target=suggested_target(cache_inventory())
+            if target is not None: manifest["cache_target_bytes"]=target
         if len(domains)>1 and not adapter:
             manifest["iterative_refinement"]=True
         if adapter:

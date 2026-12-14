@@ -49,6 +49,9 @@ def configure_search(manifest):
         raise ValueError("site_priorities must map marked sites to scores in [0,1]")
     if type(manifest.setdefault("progressive_depth",False)) is not bool:
         raise ValueError("progressive_depth must be boolean")
+    cache=manifest.get("cache_target_bytes")
+    if cache is not None and (type(cache) is not int or not 1<=cache<=2**40):
+        raise ValueError("Invalid cache_target_bytes")
     if type(manifest.setdefault("iterative_refinement",False)) is not bool:
         raise ValueError("iterative_refinement must be boolean")
     if manifest["iterative_refinement"] and strategy!="adaptive":
@@ -206,7 +209,9 @@ class Scheduler:
                 if shallow:
                     eligible=shallow
             def hotspot(c):
-                return sum(self.cfg["site_priorities"].get(site_key(e),0) for e in c.edits)/len(c.edits)
+                from profiling.cpu_cache import priority
+                return sum(self.cfg["site_priorities"].get(site_key(e),0)+
+                           .25*priority(e.rule,self.cfg.get("cache_target_bytes")) for e in c.edits)/len(c.edits)
             # Begin with a singleton where available. Every third trial is a
             # forced exploration; never let an unmeasured combination inherit a pass.
             singles=[i for i in eligible if len(self.pending[i].edits)==1]

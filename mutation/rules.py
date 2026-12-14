@@ -22,7 +22,7 @@ class Edit:
     stop: int
     replacement_lines: tuple
 
-RULES = ("cpp_unroll", "python_range_sum", "glsl_define", "cpp_define", "hlsl_define", "cpp_constexpr", "python_int", "glsl_lds_padding", "python_auto_range_sum", "python_auto_copy_len", "python_auto_invariant", "cpp_simd_hint")
+RULES = ("cpp_unroll", "python_range_sum", "glsl_define", "cpp_define", "hlsl_define", "cpp_constexpr", "python_int", "glsl_lds_padding", "python_auto_range_sum", "python_auto_copy_len", "python_auto_invariant", "cpp_simd_hint", "cpp_cache_block")
 CPP = {".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".hh"}
 
 def _python_comments(text):
@@ -105,6 +105,14 @@ def generate_edits(path, original, rules):
                     for value in _integer_choices(mark[2], int(assignment[3])):
                         yield Edit(path, f"python_int_{assignment[1]}_{value}", i+1, i+1, i+2,
                                    (mark[1] + assignment[1] + assignment[2] + str(value) + assignment[4],))
+        if "cpp_cache_block" in rules and suffix in CPP:
+            marker=re.fullmatch(r"[ \t]*// catalyst:cache-block ([1-9][0-9]{0,5}) ([0-9]+(?: [0-9]+){1,15})[ \t]*",line.rstrip("\r\n"))
+            declaration=re.fullmatch(r"([ \t]*(?:static[ \t]+)?constexpr[ \t]+(?:int|std::size_t|size_t)[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]*=[ \t]*)([1-9][0-9]{0,4})([ \t]*;[ \t]*(?:\r?\n)?)",lines[i+1])
+            if marker and declaration:
+                per_item=int(marker[1])
+                for value in _integer_choices(marker[2],int(declaration[3])):
+                    yield Edit(path,f"cpp_cache_block_{declaration[2]}_{value}_bytes_{value*per_item}",i+1,i+1,i+2,
+                               (declaration[1]+str(value)+declaration[4],))
         if "cpp_simd_hint" in rules and suffix in CPP:
             marker=re.fullmatch(r"([ \t]*)// catalyst:simd[ \t]*",line.rstrip("\r\n"))
             if marker and re.match(r"\s*for\s*\(",lines[i+1]):
