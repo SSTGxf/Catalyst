@@ -293,7 +293,7 @@ class Studio(QMainWindow):
         brandbox.addWidget(label("Optimization Engine for High-Performance Computing","muted"))
         top.addLayout(brandbox)
         top.addStretch()
-        top.addWidget(label("v0.9.3  •  incremental confirmation","muted"))
+        top.addWidget(label("v0.9.4  •  visual parity & benchmarking","muted"))
         top.setContentsMargins(12,4,12,4)
         outer.addLayout(top)
         body = QHBoxLayout()

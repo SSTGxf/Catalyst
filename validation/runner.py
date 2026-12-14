@@ -24,6 +24,9 @@ def capture(case, cwd, timeout):
                     raise ValueError("Validation stdout exceeds 64 MiB")
                 stdout.seek(0)
                 return stdout.read(MAX_BYTES+1)
+        if case["kind"]=="image_sequence":
+            from .sequence import capture_directory
+            return capture_directory(root,case)
         file = root / case["output"]
         if not file.is_file() or file.is_symlink() or file.resolve() != file:
             raise ValueError("Missing or nonregular validation artifact")

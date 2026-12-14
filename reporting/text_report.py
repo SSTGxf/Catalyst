@@ -6,6 +6,10 @@ def render(report):
         lines.append("Validation: " + validation["status"])
         for case in validation["cases"]:
             lines.append(f"  {case['name']} ({case['kind']}): {case['status']}")
+            if case.get("kind")=="image_sequence" and "metrics" in case:
+                m=case["metrics"]
+                lines.append(f"    Visual parity: {m['frame_count']-m['failed_frame_count']}/{m['frame_count']} frames passed")
+                if m["failed_frames"]: lines.append("    Failed: "+", ".join(m["failed_frames"]))
             if "error" in case:
                 lines.append("    " + case["error"])
     gate = report.get("acceptance", {})

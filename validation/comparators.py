@@ -106,4 +106,6 @@ def image(left, right, case):
             "mean_absolute_channel_error": mae, "pixel_tolerance": case["pixel_tolerance"],
             "max_changed_fraction": case["max_changed_fraction"]}
 
-COMPARATORS = {"exact": exact, "numeric": numeric, "image": image}
+from .sequence import compare_sequence
+
+COMPARATORS = {"exact": exact, "numeric": numeric, "image": image, "image_sequence": compare_sequence}

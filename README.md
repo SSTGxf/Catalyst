@@ -2,9 +2,9 @@
 
 An experimental, evidence-driven software optimization engine.
 
-Catalyst v0.8.9 developer preview builds on isolated Git revision benchmarking with optional process telemetry, Python function profiling, call graphs and evidence-based optimization suggestions. Opt-in mutation search now generates constrained source variants in disposable clones and exports reviewable patches. GPU objectives now drive bounded GLSL variants with repeated, matched captures and independent confirmation. Optional differential output, numerical, image, memory, repeated-workload and secondary regression gates reject incorrect candidates before timing. It does not claim to prove program equivalence.
+Catalyst v0.9.4 developer preview builds on isolated Git revision benchmarking with optional process telemetry, Python function profiling, call graphs and evidence-based optimization suggestions. Opt-in mutation search now generates constrained source variants in disposable clones and exports reviewable patches. GPU objectives now drive bounded GLSL variants with repeated, matched captures and independent confirmation. Optional differential output, numerical, image, memory, repeated-workload and secondary regression gates reject incorrect candidates before timing. It does not claim to prove program equivalence.
 
-## Catalyst Studio (v0.8.9 developer preview)
+## Catalyst Studio (v0.9.4 developer preview)
 
 **Windows executable:** [CatalystStudio.exe in repository files](https://github.com/SSTGxf/Catalyst/blob/main/CatalystStudio.exe). The Windows build workflow publishes the tested binary, checksum and source commit to the root of main after successful smoke tests; Actions artifacts are retained as a fallback. 
 
@@ -30,6 +30,16 @@ Results include raw timings, median, variability, speedup, paired wins and execu
 ## Reviewed optimization discovery (v0.8.9)
 
 Marker-free Python arithmetic candidates require explicit reviewed site domains. Adaptive search can extend independently confirmed configurations by one compatible edit while preserving all validation and budget gates. Failed candidates never alter the source project. See [v0.8.9 design](docs/v0.8.9.md).
+
+## v0.9.0–v0.9.4 development
+
+- [v0.9.0](docs/v0.9.0.md): application-reported metrics, independent reproduction and benchmark history/CSV.
+- [v0.9.1](docs/v0.9.1.md): guarded allocation removal, invariant hoisting and opt-in SIMD width hints.
+- [v0.9.2](docs/v0.9.2.md): cache-aware block tuning.
+- [v0.9.3](docs/v0.9.3.md): direct parent comparison for incremental optimization.
+- [v0.9.4 visual parity](docs/visual-parity.md): deterministic ordered PNG sequence comparison before timing and confirmation, rejecting any failed frame.
+
+These are development source milestones. Production integration, real replay capture, hardware verification and the v1.0 release gates remain outstanding. The published EXE may lag source.
 
 ## Quick start
 

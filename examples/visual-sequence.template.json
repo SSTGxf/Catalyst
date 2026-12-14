@@ -1,0 +1,41 @@
+{
+  "build": [],
+  "test": [
+    [
+      "REPLACE_WITH_TEST_RUNNER"
+    ]
+  ],
+  "benchmark": [
+    "REPLACE_WITH_ENGINE",
+    "REPLACE_WITH_DETERMINISTIC_BENCHMARK"
+  ],
+  "samples": 9,
+  "warmups": 2,
+  "timeout_seconds": 300,
+  "min_improvement_percent": 5,
+  "validation": [
+    {
+      "name": "gameplay_visual_parity",
+      "kind": "image_sequence",
+      "command": [
+        "REPLACE_WITH_ENGINE",
+        "REPLACE_WITH_REPLAY_CAPTURE_ARGUMENT",
+        "{validation_dir}"
+      ],
+      "output": "frames",
+      "frames": [
+        "tick_000060.png",
+        "tick_000120.png",
+        "tick_000180.png"
+      ],
+      "pixel_tolerance": 0,
+      "max_changed_fraction": 0,
+      "max_channel_error": 0
+    }
+  ],
+  "acceptance": {
+    "required_groups": [
+      "differential"
+    ]
+  }
+}
