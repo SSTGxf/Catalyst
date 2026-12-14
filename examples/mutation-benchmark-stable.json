@@ -2,6 +2,11 @@
   "build": [
     [
       "{python}",
+      "-c",
+      "from pathlib import Path; assert 'elif \"--batch\" in sys.argv:' in Path('examples/mutation_workload.py').read_text(encoding='utf-8'), 'Batch workload unavailable: update the source repository'"
+    ],
+    [
+      "{python}",
       "-m",
       "py_compile",
       "examples/mutation_workload.py"

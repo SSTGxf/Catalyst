@@ -812,8 +812,13 @@ class Studio(QMainWindow):
     def review_configuration(self):
         if not self.project or self.mode or self.proc.state()!=QProcess.ProcessState.NotRunning: return
         p=self.project
-        cfg=(read_json(p["config"],{}) if p.get("config") else None) or self.discovery.get("proposed_config") or {}
-        manifest=(read_json(p["mutations"],{}) if p.get("mutations") else None) or self.discovery.get("proposed_manifest") or {}
+        receipt=read_json(p["import_receipt"],{}) if p.get("import_receipt") else {}
+        suggestions=(receipt or {}).get("suggestions",{})
+        def suggestion(key):
+            paths=suggestions.get(key,[])
+            return read_json(paths[0],{}) if paths else {}
+        cfg=(read_json(p["config"],{}) if p.get("config") else None) or self.discovery.get("proposed_config") or suggestion("config") or {}
+        manifest=(read_json(p["mutations"],{}) if p.get("mutations") else None) or self.discovery.get("proposed_manifest") or suggestion("mutations") or {}
         dialog=QDialog(self); dialog.setWindowTitle("Review trusted experiment and mutations"); dialog.resize(900,650)
         layout=QVBoxLayout(dialog)
         warning=label("Review executable argument arrays, correctness tests and opt-in mutation sites. Saving does not execute any commands.","muted"); warning.setWordWrap(True); layout.addWidget(warning)
@@ -1089,6 +1094,19 @@ def main():
                 info=json.loads(bytes(process.readAllStandardOutput()).decode("utf-8"))
                 assert info["python"]["status"]=="ok",info
                 assert Path(info["python"]["executable"]).resolve()==Path(target).resolve(),info
+            import zipfile
+            archive=Path(td)/"smoke.zip"
+            with zipfile.ZipFile(archive,"w") as z:
+                z.writestr("fixture-main/app.py","print(42)\n")
+            window.begin_project_import({"name":"ZIP fixture","source":str(archive),"config":"","mutations":""})
+            deadline=time.monotonic()+90
+            while window.mode and time.monotonic()<deadline:
+                app.processEvents()
+                time.sleep(0.02)
+            assert window.mode is None and window.project and window.project["source_kind"]=="zip",window.log.toPlainText()
+            assert (Path(window.project["repo"])/"app.py").is_file()
+            assert Path(window.project["import_receipt"]).is_file()
+            assert not window.project["config"] and not window.project["mutations"]
             window.close()
             Path(sys.argv[2]).write_text(version,encoding="utf-8")
             return 0

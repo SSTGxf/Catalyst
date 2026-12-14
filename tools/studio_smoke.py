@@ -44,4 +44,14 @@ with tempfile.TemporaryDirectory() as td:
         time.sleep(0.02)
     assert w.mode is None and not w.pending_launch
     assert "Engine ready" in w.status.text(), w.log.toPlainText()
+    source=Path(td)/"standalone.py"
+    source.write_text("print(42)\n",encoding="utf-8")
+    w.begin_project_import({"name":"File fixture","source":str(source),"config":"","mutations":""})
+    deadline=time.monotonic()+60
+    while w.mode and time.monotonic()<deadline:
+        app.processEvents()
+        time.sleep(0.02)
+    assert w.mode is None and w.project["source_kind"]=="file",w.log.toPlainText()
+    assert (Path(w.project["repo"])/source.name).read_text()=="print(42)\n"
+    assert not w.project["config"]
     w.close()

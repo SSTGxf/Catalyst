@@ -34,6 +34,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $report = Get-Content exe-report.json -Raw | ConvertFrom-Json
           if ($report.generated -lt 1) { throw "Frozen engine did not evaluate a candidate" }
+          python -c "import zipfile; z=zipfile.ZipFile('exe-fixture.zip','w'); z.write('examples/mutation_workload.py','fixture-main/examples/mutation_workload.py'); z.close()"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .\dist\CatalystEngine.exe --import-source exe-fixture.zip --import-dir exe-import
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .\dist\CatalystEngine.exe --repo exe-import/repo --config examples/mutation-benchmark.json --mutations examples/mutations.json --patch-dir exe-import-patches --report exe-import-report.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $importReport = Get-Content exe-import-report.json -Raw | ConvertFrom-Json
+          if ($importReport.generated -lt 1) { throw "Imported ZIP did not evaluate a candidate" }
       - name: Build single-file Studio EXE
         shell: pwsh
         run: |
