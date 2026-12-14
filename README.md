@@ -2,9 +2,11 @@
 
 An experimental, evidence-driven software optimization engine.
 
-Catalyst v0.9.9 development preview builds on isolated Git revision benchmarking with optional process telemetry, Python function profiling, call graphs and evidence-based optimization suggestions. Opt-in mutation search now generates constrained source variants in disposable clones and exports reviewable patches. GPU objectives now drive bounded GLSL variants with repeated, matched captures and independent confirmation. Optional differential output, numerical, image, memory, repeated-workload and secondary regression gates reject incorrect candidates before timing. It does not claim to prove program equivalence.
+Catalyst v0.9.9.1 development preview builds on isolated Git revision benchmarking with optional process telemetry, Python function profiling, call graphs and evidence-based optimization suggestions. Opt-in mutation search now generates constrained source variants in disposable clones and exports reviewable patches. GPU objectives now drive bounded GLSL variants with repeated, matched captures and independent confirmation. Optional differential output, numerical, image, memory, repeated-workload and secondary regression gates reject incorrect candidates before timing. It does not claim to prove program equivalence.
 
-## Catalyst Studio (v0.9.9 development preview)
+## Catalyst Studio (v0.9.9.1 development preview)
+
+[Independence development scope and setup](docs/v0.9.9.1.md). Download the latest successful Windows Actions artifact if the bundled executable exceeds GitHub's repository file limit.
 
 [Read the v0.9.9 scope and implemented milestones](docs/v0.9.9.md). The project-specific native launcher has been retired from Studio; use generic project or Runtime experiments. Historical native reports remain readable.
 

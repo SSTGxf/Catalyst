@@ -182,3 +182,40 @@ def details(entry):
         row("Publication outcome",note=str(r.get("error",r.get("status",""))))
     if not rows: row("No measurements available",note=entry.get("state","Unknown"))
     return status,rows,report
+
+def presentation(entry,rows,report):
+    """Cards and chart are for the selected run, never a different active project."""
+    out={k:("—","No measured result selected") for k in ("change","original","candidate","validation")}
+    out.update(confirmed=False,plot={},graph_hint="No measured candidate history")
+    if not entry: return out
+    mode=entry["mode"]
+    status=entry.get("state","Unknown")
+    out["validation"]=("Not reported",status)
+    if not rows: return out
+    r=report if isinstance(report,dict) else {}
+    primary=rows[0]
+    if mode=="Optimization" and entry.get("path"):
+        data=load_run(Path(entry["path"]).parent)
+        out["plot"]=data
+        out["graph_hint"]="Measured candidates · original baseline · "+str(len(data.get("rows",[])))+" evaluated"
+        best=data.get("best") or {}
+        out["confirmed"]=best.get("decision")=="review_required"
+        out["validation"]=(check(best.get("validated")), "Reviewable candidate tests" if out["confirmed"] else "No reviewable candidate")
+    elif mode=="Legacy native":
+        native=summarize(r)
+        out["confirmed"]=native.get("approved") is True
+        out["validation"]=(str(native.get("candidate_visual","Not reported")),"Native visual / timing evidence")
+    elif mode=="Benchmark":
+        out["validation"]=("Not verified","Standalone benchmark correctness")
+    elif mode=="Runtime":
+        out["validation"]=(check(r.get("visual_parity",{}).get("passed")),"Sampled visual parity only")
+    elif mode=="Profile":
+        out["validation"]=(check(r.get("configured_tests_passed")),"Configured baseline tests")
+    else:
+        out["validation"]=("Not applicable",status)
+    out["original"]=(primary[1],primary[0])
+    out["candidate"]=(primary[2],primary[0])
+    out["change"]=(primary[3],"Independently confirmed" if out["confirmed"] else "Descriptive / not confirmed")
+    if mode not in ("Optimization","Legacy native","Benchmark","Runtime","Profile"):
+        out["original"]=out["candidate"]=out["change"]=("—","No comparative performance metric")
+    return out

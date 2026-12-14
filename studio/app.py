@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 from .model import read_json, load_run, patch_text, visual_parity
 from .github_browser import GitHubDialog
+from integration.github_native import account_name
 from .autopilot import PRESETS, apply_preset
 from .workbench import WorkloadDialog
 from . import results as dashboard_results
@@ -52,24 +53,27 @@ def configure_engine(process, args, settings=None):
             else: env.remove(key)
     if FROZEN:
         env.insert("PYINSTALLER_RESET_ENVIRONMENT", "1")
+        for key,relative in (("CATALYST_GIT","mingit/cmd/git.exe"),("CATALYST_PYTHON","python-runtime/python.exe")):
+            bundled=ROOT/relative
+            if not settings.get(key) and bundled.is_file(): env.insert(key,str(bundled))
     process.setProcessEnvironment(env)
 
 ORANGE = "#ff6b22"
 GREEN = "#37ef72"
 MUTED = "#a1a1aa"
 STYLE = """
-QMainWindow,QWidget { background:#0b0c0e; color:#f1f1f3; font-family:'Segoe UI'; font-size:13px; }
-QFrame#panel { background:#141518; border:1px solid #414249; border-radius:6px; }
-QFrame#sidebar { background:#111215; border-right:1px solid #383940; }
+QMainWindow,QWidget { background:#101113; color:#f1f1f3; font-family:'Segoe UI'; font-size:13px; }
+QFrame#panel { background:#181a1e; border:1px solid #34363c; border-radius:8px; }
+QFrame#sidebar { background:#151619; border-right:1px solid #383940; }
 QLabel { background:transparent; }
 QLabel#muted { color:#a1a1aa; } QLabel#title { font-size:27px; font-weight:700; }
 QLabel#section { font-size:15px; font-weight:650; } QLabel#metric { font-size:17px; font-weight:700; }
-QLabel#navgroup { color:#a1a1aa; font-size:11px; font-weight:700; padding:8px 10px 2px; }
+QLabel#navgroup { color:#a1a1aa; font-size:11px; font-weight:700; padding:4px 8px 1px; }
 QLabel#cardcaption { color:#a1a1aa; font-size:12px; }
 QPushButton { background:#191a1e; border:1px solid #45464c; border-radius:5px; padding:8px 12px; text-align:left; }
 QPushButton:hover { border-color:#ff6b22; } QPushButton:disabled { color:#666; }
 QPushButton#primary { background:#db4f0a; border:1px solid #ff8b48; font-weight:700; text-align:center; }
-QPushButton#nav { border:1px solid transparent; background:transparent; padding:6px 10px; }
+QPushButton#nav { border:1px solid transparent; background:transparent; padding:4px 8px; }
 QPushButton#nav:hover { background:#24252a; border-color:#414249; }
 QPushButton:focus { border-color:#ff8b48; }
 QPushButton#nav:checked, QPushButton#project:checked { background:#572b18; border:1px solid #ff6b22; }
@@ -85,17 +89,17 @@ QScrollBar:vertical { background:#111215; width:10px; margin:0; }
 QScrollBar::handle:vertical { background:#45464c; min-height:24px; border-radius:4px; }
 QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical { height:0; }
 """
-NAV_ITEMS = ("Dashboard","Projects","Benchmarks","Runtime","Discovery","Optimizer","Live Monitor","Validation","Patch Review","Experiment Log","Hardware","Settings")
-NAV_ICONS = ("⌂","▱","◷","▶","⌕","⚒","⌁","✓","〈/〉","▤","▣","⚙")
+NAV_ITEMS = ("Dashboard","Projects","Benchmarks","Runtime","Discovery","Optimizer","Live Monitor","Validation","Patch Review","Experiment Log","Hardware","Settings","Tutorial")
+NAV_ICONS = ("⌂","▱","◷","▶","⌕","⚒","⌁","✓","〈/〉","▤","▣","⚙","?")
 NAV_GROUPS = (
     ("WORKSPACE", ("Dashboard", "Projects")),
     ("OPTIMIZE", ("Discovery", "Optimizer")),
     ("BENCHMARK", ("Benchmarks", "Runtime")),
     ("RESULTS", ("Live Monitor", "Validation", "Patch Review", "Experiment Log")),
-    ("SYSTEM", ("Hardware", "Settings")),
+    ("SYSTEM", ("Hardware", "Settings", "Tutorial")),
 )
 NAV_HINTS = {
-    "Dashboard": "Overview and native benchmark results",
+    "Dashboard": "All measured results and performance progression",
     "Projects": "Import and configure a project",
     "Discovery": "Scan committed source for opportunities",
     "Optimizer": "Configure and run a project optimization",
@@ -107,6 +111,7 @@ NAV_HINTS = {
     "Experiment Log": "Inspect previous project runs",
     "Hardware": "CPU, memory and adapter information",
     "Settings": "Toolchain and storage settings",
+    "Tutorial": "Interactive setup and first optimization guide",
 }
 
 def catalyst_icon():
@@ -333,17 +338,17 @@ class Studio(QMainWindow):
         brandbox.addWidget(label("Optimization Engine for High-Performance Computing","muted"))
         top.addLayout(brandbox)
         top.addStretch()
-        top.addWidget(label("v0.9.9-dev  •  Studio","muted"))
+        top.addWidget(label("v0.9.9.1-dev  •  Studio","muted"))
         top.setContentsMargins(12,4,12,4)
         outer.addLayout(top)
         body = QHBoxLayout()
         outer.addLayout(body,1)
         side = QFrame()
         side.setObjectName("sidebar")
-        side.setFixedWidth(220)
+        side.setFixedWidth(218)
         sidebar = QVBoxLayout(side)
         sidebar.setContentsMargins(8,8,8,8)
-        sidebar.setSpacing(6)
+        sidebar.setSpacing(3)
         sidebar.addWidget(label("ACTIVE PROJECT","navgroup"))
         self.combo = QComboBox()
         self.combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
@@ -357,7 +362,7 @@ class Studio(QMainWindow):
         nav_scroll.setWidget(nav_content)
         nav_layout = QVBoxLayout(nav_content)
         nav_layout.setContentsMargins(0,0,0,0)
-        nav_layout.setSpacing(2)
+        nav_layout.setSpacing(0)
         self.nav = {}
         icons = dict(zip(NAV_ITEMS,NAV_ICONS))
         for group, names in NAV_GROUPS:
@@ -365,6 +370,7 @@ class Studio(QMainWindow):
             for name in names:
                 b = QPushButton(icons[name]+"   "+name)
                 b.setObjectName("nav")
+                b.setMinimumHeight(27)
                 b.setAccessibleName(name)
                 b.setToolTip(NAV_HINTS[name])
                 b.setCheckable(True)
@@ -375,13 +381,14 @@ class Studio(QMainWindow):
         nav_layout.addStretch()
         sidebar.addWidget(nav_scroll,1)
         self.nav_scroll = nav_scroll
-        sidebar.addWidget(label("ENGINE STATUS","navgroup"))
+        sidebar.addWidget(label("GITHUB ACCOUNT","navgroup"))
+        self.account_button=QPushButton("Sign in to GitHub")
+        self.account_button.clicked.connect(self.browse_github)
+        sidebar.addWidget(self.account_button)
+        self.update_account()
         self.status = label("● Engine ready")
         self.status.setWordWrap(True)
         sidebar.addWidget(self.status)
-        monitor = QPushButton("Open live monitor")
-        monitor.clicked.connect(lambda:self.navigate("Live Monitor"))
-        sidebar.addWidget(monitor)
         body.addWidget(side)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -396,7 +403,7 @@ class Studio(QMainWindow):
         head = QHBoxLayout()
         h = QVBoxLayout()
         h.addWidget(label("Dashboard","title"))
-        subtitle=label("Measured results and shortcuts to your next task.","muted")
+        subtitle=label("Performance overview · all projects and test types","muted")
         subtitle.setWordWrap(True)
         h.addWidget(subtitle)
         head.addLayout(h)
@@ -417,8 +424,29 @@ class Studio(QMainWindow):
             button.clicked.connect(lambda checked=False,n=name:self.navigate(n))
             quick.addWidget(button,i//3,i%3)
             self.dashboard_actions[name] = button
-        main.addLayout(quick)
-        results_panel, rl=panel("All experiment results")
+        self.summary_cards={}
+        cards=QGridLayout()
+        for i,(key,title) in enumerate((("change","Performance change"),("original","Original"),("candidate","Optimized / candidate"),("validation","Validation"))):
+            card=QFrame(); card.setObjectName("panel")
+            box=QVBoxLayout(card); box.setContentsMargins(12,9,12,9)
+            box.addWidget(label(title,"cardcaption"))
+            value=label("—","metric"); value.setWordWrap(True)
+            box.addWidget(value)
+            note=label("No measured result selected","muted"); note.setWordWrap(True); box.addWidget(note)
+            self.summary_cards[key]=(value,note)
+            cards.addWidget(card,i//2,i%2)
+        main.addLayout(cards)
+        split=QHBoxLayout(); split.setSpacing(10)
+        main.addLayout(split)
+        left=QVBoxLayout(); right=QVBoxLayout()
+        split.addLayout(left,3); split.addLayout(right,2)
+        progression, graph_layout=panel("Performance progression")
+        self.graph_hint=label("Selected experiment · measured candidate history","muted")
+        self.graph_hint.setWordWrap(True); graph_layout.addWidget(self.graph_hint)
+        self.selected_plot=Plot(); self.selected_plot.setMinimumHeight(180)
+        graph_layout.addWidget(self.selected_plot,1)
+        left.addWidget(progression)
+        results_panel, rl=panel("Experiment history")
         self.results_status=label("All projects and standalone tests · newest first","muted")
         self.results_status.setWordWrap(True)
         rl.addWidget(self.results_status)
@@ -429,22 +457,24 @@ class Studio(QMainWindow):
         controls.addWidget(self.results_filter,1)
         self.results_search=QLineEdit(); self.results_search.setPlaceholderText("Search tests or projects")
         self.results_search.textChanged.connect(self.filter_results)
-        controls.addWidget(self.results_search,2)
+        rl.addWidget(self.results_search)
         reload_results=QPushButton("Refresh results")
         reload_results.clicked.connect(lambda:self.reload_results())
         controls.addWidget(reload_results)
         rl.addLayout(controls)
         self.results_table=table(["When","Test","Target","Execution"])
-        self.results_table.setMinimumHeight(180)
-        self.results_table.setMaximumHeight(240)
+        self.results_table.setMinimumHeight(225)
+        self.results_table.setMaximumHeight(370)
         self.results_table.currentCellChanged.connect(lambda *_:self.show_result())
-        rl.addWidget(self.results_table)
+        rl.addWidget(self.results_table,1)
+        right.addWidget(results_panel,1)
+        selected_panel, sl=panel("Selected experiment")
         self.result_outcome=label("Select a test to inspect its measurements.","metric")
         self.result_outcome.setWordWrap(True)
-        rl.addWidget(self.result_outcome)
+        sl.addWidget(self.result_outcome)
         self.result_metrics=table(["Metric / candidate","Original","Candidate","Change %","Evidence / decision"])
         self.result_metrics.setMinimumHeight(200)
-        rl.addWidget(self.result_metrics)
+        sl.addWidget(self.result_metrics)
         actions=QHBoxLayout()
         self.result_report_button=QPushButton("View full report / test evidence")
         self.result_report_button.clicked.connect(self.view_result_report)
@@ -452,8 +482,9 @@ class Studio(QMainWindow):
         self.result_log_button=QPushButton("View engine output")
         self.result_log_button.clicked.connect(self.view_result_log)
         actions.addWidget(self.result_log_button)
-        rl.addLayout(actions)
-        main.addWidget(results_panel)
+        sl.addLayout(actions)
+        left.addWidget(selected_panel)
+        main.addLayout(quick)
         grid = QGridLayout()
         grid.setColumnStretch(0, 3)
         grid.setColumnStretch(1, 2)
@@ -478,13 +509,13 @@ class Studio(QMainWindow):
         self.plot = Plot()
         self.plot.setMinimumHeight(140)
         pl.addWidget(self.plot,1)
-        main.addWidget(performance)
         self.details_toggle = QPushButton("Show detailed diagnostics")
         self.details_toggle.setCheckable(True)
         main.addWidget(self.details_toggle)
         self.dashboard_details = QWidget()
         details_layout = QVBoxLayout(self.dashboard_details)
         details_layout.setContentsMargins(0,0,0,0)
+        details_layout.addWidget(performance)
         details_layout.addLayout(grid)
         main.addWidget(self.dashboard_details)
         self.dashboard_details.hide()
@@ -658,7 +689,9 @@ class Studio(QMainWindow):
     def browse_github(self):
         if self.mode or self.queue_running: return
         dialog=GitHubDialog(self)
-        if dialog.exec()!=QDialog.DialogCode.Accepted: return
+        accepted=dialog.exec()==QDialog.DialogCode.Accepted
+        self.update_account()
+        if not accepted: return
         repo,branch=dialog.selection()
         if not repo: return
         self.auto_scan_after_import=True
@@ -922,6 +955,42 @@ class Studio(QMainWindow):
         self.settings_status.setWordWrap(True)
         settings.addWidget(self.settings_status)
         settings.addStretch()
+        self.build_tutorial(page,action)
+
+    def build_tutorial(self,page,action):
+        tutorial=page("Tutorial","Set up Catalyst and complete your first verified optimization.")
+        self.tutorial_checks=[]
+        stages=(
+            ("Connect GitHub or import a local project","Sign in using the GitHub account button, or import a trusted source folder, ZIP or repository.","Projects"),
+            ("Check your tools","Review detected Git, Python, compilers and SDKs. Only install trusted project dependencies.","Settings"),
+            ("Discover optimization sites","Scan the committed revision. Review the proposed build, correctness tests and available benchmark workload.","Discovery"),
+            ("Approve a reproducible workload","Configure commands and mutation sites, then choose a bounded AutoPilot mode.","Optimizer"),
+            ("Monitor the experiment","Watch candidate build, validation and benchmark evidence. Stop at a safe boundary if necessary.","Live Monitor"),
+            ("Review and publish","Compare original and candidate results on Dashboard. Export a verified patch or explicitly publish a new branch and pull request.","Patch Review"))
+        saved=read_json(self.store/"tutorial.json",[]) or []
+        self.tutorial_progress=label("","metric"); tutorial.addWidget(self.tutorial_progress)
+        for i,(title,description,dest) in enumerate(stages):
+            card,layout=panel(str(i+1)+" · "+title)
+            detail=label(description,"muted"); detail.setWordWrap(True); layout.addWidget(detail)
+            row=QHBoxLayout()
+            check=QCheckBox("Completed"); check.setChecked(i in saved)
+            self.tutorial_checks.append(check)
+            check.toggled.connect(self.save_tutorial)
+            row.addWidget(check); row.addStretch()
+            action(row,"Open "+dest,lambda checked=False,n=dest:self.navigate(n))
+            layout.addLayout(row); tutorial.addWidget(card)
+        tutorial.addStretch()
+        self.save_tutorial()
+
+    def save_tutorial(self,*_):
+        done=[i for i,c in enumerate(self.tutorial_checks) if c.isChecked()]
+        self.tutorial_progress.setText(f"{len(done)} of 6 setup steps complete")
+        try: (self.store/"tutorial.json").write_text(json.dumps(done),encoding="utf-8")
+        except OSError: self.tutorial_progress.setText("Setup progress could not be saved")
+
+    def update_account(self):
+        name=account_name()
+        self.account_button.setText("GitHub · "+name if name else "Sign in to GitHub")
 
     def save_settings(self):
         if self.mode or self.proc.state()!=QProcess.ProcessState.NotRunning:
@@ -962,6 +1031,7 @@ class Studio(QMainWindow):
         busy=bool(self.mode) or self.proc.state()!=QProcess.ProcessState.NotRunning
         self.start.setEnabled(bool(self.project) and not busy and not self.queue_running)
         self.github_button.setEnabled(not busy and not self.queue_running)
+        self.account_button.setEnabled(not busy and not self.queue_running)
         self.github_sync.setEnabled(not busy and not self.queue_running and bool(self.project and self.project.get("source_kind")=="github"))
         self.enqueue_button.setEnabled(not busy and not self.queue_running and bool(self.project))
         self.queue_start.setEnabled(not busy and not self.queue_running and bool(self.queue))
@@ -1103,15 +1173,25 @@ class Studio(QMainWindow):
              (Path(entry["path"]).parent/"engine.log").is_file()))))
         if not entry:
             self.result_outcome.setText("No tests recorded yet.")
+            self.update_summary(None,[],None)
             fill(self.result_metrics,[])
             return
         try:
-            outcome,rows,_=dashboard_results.details(entry)
+            outcome,rows,report=dashboard_results.details(entry)
         except (OSError,ValueError,TypeError,AttributeError,KeyError) as exc:
             outcome="Report unavailable: "+str(exc)
-            rows=[]
+            rows=[]; report=None
+        self.update_summary(entry,rows,report)
         self.result_outcome.setText(entry["mode"]+" · "+outcome+" · "+entry["state"])
         fill(self.result_metrics,rows)
+
+    def update_summary(self,entry,rows,report):
+        summary=dashboard_results.presentation(entry,rows,report)
+        for key,(value,note) in self.summary_cards.items():
+            value.setText(summary[key][0]); note.setText(summary[key][1])
+            value.setStyleSheet("color:"+GREEN if key=="change" and summary["confirmed"] else "")
+        self.selected_plot.data=summary["plot"]; self.selected_plot.update()
+        self.graph_hint.setText(summary["graph_hint"])
 
     def finish_dashboard_result(self,code,state=None):
         if not self.active_result: return

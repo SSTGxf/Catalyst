@@ -143,22 +143,25 @@ def git_call(cwd,*args,timeout=60,allow_failure=False,github_auth=False):
     cmd=[find_git(),"-c","core.hooksPath="+os.devnull,"-c","core.fsmonitor=false",
          "-c","core.autocrlf=false","-c","protocol.file.allow=never",
          "-c","protocol.ext.allow=never","-C",str(cwd),*args]
+    secrets=()
     if github_auth:
-        if not shutil.which("gh"): raise ValueError("Install GitHub CLI and sign in first.")
-        # Host-scoped helper; no credentials in clone URLs, process arguments or receipts.
-        cmd[1:1]=["-c","credential.helper=","-c","credential.https://github.com.helper=!gh auth git-credential","-c","http.followRedirects=false"]
-        env["GH_PROMPT_DISABLED"]="1"
+        from .github_native import git_auth_environment
+        secrets=git_auth_environment(env)
     with tempfile.TemporaryFile() as log:
         result=subprocess.run(cmd,env=env,stdin=subprocess.DEVNULL,stdout=log,
                               stderr=subprocess.STDOUT,timeout=timeout)
         if result.returncode and allow_failure: return None
         if result.returncode:
             log.seek(max(0,log.tell()-4096))
-            raise RuntimeError("Git import failed: "+log.read().decode("utf-8",errors="replace"))
+            message=log.read().decode("utf-8",errors="replace")
+            for secret in secrets: message=message.replace(secret,"[redacted]")
+            raise RuntimeError("Git import failed: "+message)
         if log.tell()>4*1024*1024:
             raise ValueError("Git import output exceeds limit.")
         log.seek(0)
-        return log.read().decode("utf-8",errors="replace").strip()
+        message=log.read().decode("utf-8",errors="replace").strip()
+        for secret in secrets: message=message.replace(secret,"[redacted]")
+        return message
 
 def initialize(repo):
     git_call(repo,"init","--quiet","--template=")

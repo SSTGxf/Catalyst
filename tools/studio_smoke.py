@@ -16,6 +16,10 @@ with tempfile.TemporaryDirectory() as td:
     app.processEvents()
     assert w.metrics["Best Time"].text()=="—"
     assert "Pinyon" not in NAV_ITEMS
+    assert "Tutorial" in NAV_ITEMS
+    assert w.account_button.isEnabled()
+    assert len(w.summary_cards)==4
+    assert len(w.tutorial_checks)==6
     import json
     native=Path(td)/"Catalyst-Pinyon-old"/"report.json"
     native.parent.mkdir()

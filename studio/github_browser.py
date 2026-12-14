@@ -1,123 +1,114 @@
-"""GitHub repository picker using external gh authentication. No tokens handled by Studio."""
-import json
-import shutil
-from PySide6.QtCore import QProcess, QProcessEnvironment
-from PySide6.QtWidgets import (QDialog,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,
+"""Native GitHub repository picker. Network operations never run on the GUI thread."""
+import os
+import queue
+import threading
+import webbrowser
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import (QApplication,QDialog,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,
     QLineEdit,QComboBox,QPlainTextEdit,QDialogButtonBox,QInputDialog)
+from integration import github_native as gh
 
 class GitHubDialog(QDialog):
     def __init__(self,parent=None):
         super().__init__(parent)
-        self.setWindowTitle("GitHub repositories")
-        self.resize(720,520)
-        self.gh=shutil.which("gh")
-        self.rows=[]
-        self.mode=None
-        self.process=QProcess(self)
-        self.process.finished.connect(self.finished)
-        self.process.errorOccurred.connect(self.failed)
-        self.process.readyReadStandardOutput.connect(self.output)
-        self.process.readyReadStandardError.connect(self.errors)
-        self.buffer=bytearray()
+        self.setWindowTitle("GitHub account and repositories"); self.resize(720,540)
+        self.rows=[]; self.mode=None; self.events=queue.Queue(); self.cancel=threading.Event()
+        self.client=gh.client_id()
         layout=QVBoxLayout(self)
-        hint=QLabel("Sign in using GitHub CLI in your browser. Studio does not store your token. Select a trusted repository and branch to clone; no project commands run until you review them.")
+        self.account=QLabel(""); layout.addWidget(self.account)
+        hint=QLabel("Connect directly to GitHub. Credentials stay in Windows Credential Manager. Choose a trusted repository and branch to clone; builds require review.")
         hint.setWordWrap(True); layout.addWidget(hint)
         row=QHBoxLayout()
-        self.login=QPushButton("Sign in to GitHub"); self.login.clicked.connect(self.sign_in); row.addWidget(self.login)
-        self.refresh=QPushButton("List repositories"); self.refresh.clicked.connect(self.list_repos); row.addWidget(self.refresh)
-        self.continue_button=QPushButton("Continue browser login"); self.continue_button.clicked.connect(lambda:self.process.write(b"\n")); row.addWidget(self.continue_button)
+        self.login=QPushButton("Sign in through browser"); self.login.clicked.connect(self.sign_in); row.addWidget(self.login)
+        self.pat=QPushButton("Connect with access token"); self.pat.clicked.connect(self.token_login); row.addWidget(self.pat)
+        self.logout_button=QPushButton("Sign out locally"); self.logout_button.clicked.connect(self.sign_out); row.addWidget(self.logout_button)
         layout.addLayout(row)
+        self.device_label=QLabel(""); self.device_label.setWordWrap(True); layout.addWidget(self.device_label)
+        self.refresh=QPushButton("Refresh repositories"); self.refresh.clicked.connect(self.list_repos); layout.addWidget(self.refresh)
         self.filter=QLineEdit(); self.filter.setPlaceholderText("Search accessible repositories"); self.filter.textChanged.connect(self.render); layout.addWidget(self.filter)
         self.repos=QComboBox(); self.repos.currentIndexChanged.connect(self.choose); layout.addWidget(self.repos)
-        branch_row=QHBoxLayout()
-        self.branch=QLineEdit(); self.branch.setPlaceholderText("Default branch or another branch name"); branch_row.addWidget(self.branch,1)
-        self.branch_list=QPushButton("List branches"); self.branch_list.clicked.connect(self.list_branches); branch_row.addWidget(self.branch_list)
-        layout.addLayout(branch_row)
-        self.log=QPlainTextEdit(); self.log.setReadOnly(True); self.log.setMaximumBlockCount(200); layout.addWidget(self.log,1)
+        row=QHBoxLayout()
+        self.branch=QLineEdit(); self.branch.setPlaceholderText("Branch"); row.addWidget(self.branch,1)
+        self.branch_list=QPushButton("List branches"); self.branch_list.clicked.connect(self.list_branches); row.addWidget(self.branch_list); layout.addLayout(row)
+        self.log=QPlainTextEdit(); self.log.setReadOnly(True); layout.addWidget(self.log,1)
         self.buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel)
-        self.ok=self.buttons.button(QDialogButtonBox.StandardButton.Ok)
-        self.ok.setText("Clone selected repository")
+        self.ok=self.buttons.button(QDialogButtonBox.StandardButton.Ok); self.ok.setText("Clone selected repository")
         self.buttons.accepted.connect(self.accept); self.buttons.rejected.connect(self.reject); layout.addWidget(self.buttons)
+        self.timer=QTimer(self); self.timer.timeout.connect(self.drain); self.timer.start(100)
         self.state()
-        if self.gh: self.list_repos()
-        else: self.log.setPlainText("GitHub CLI (gh) is required. Install it from https://cli.github.com/ and reopen Catalyst.")
+        if gh.account_name(): self.list_repos()
+        elif not self.client: self.log.setPlainText("Catalyst OAuth client ID is not configured in this build. Browser sign-in requires registering the official OAuth app and enabling device flow. You can connect using a repository-scoped personal access token meanwhile; no GitHub CLI is needed.")
     def state(self):
-        busy=self.mode is not None
-        self.login.setEnabled(bool(self.gh) and not busy)
-        self.refresh.setEnabled(bool(self.gh) and not busy)
-        self.continue_button.setEnabled(self.mode=="login")
-        self.ok.setEnabled(not busy and self.repos.currentData() is not None)
-        self.branch_list.setEnabled(not busy and self.repos.currentData() is not None)
+        busy=self.mode is not None; signed=bool(gh.account_name()); windows=os.name=="nt"
+        self.account.setText("Signed in as "+gh.account_name() if signed else "Not signed in")
+        self.login.setEnabled(windows and not busy and bool(self.client))
+        self.pat.setEnabled(windows and not busy)
+        self.logout_button.setEnabled(windows and signed and not busy)
+        self.refresh.setEnabled(signed and not busy)
+        selected=self.repos.currentData() is not None
+        self.ok.setEnabled(signed and not busy and selected)
+        self.branch_list.setEnabled(signed and not busy and selected)
         self.repos.setEnabled(not busy); self.filter.setEnabled(not busy)
-    def start(self,mode,args):
-        if not self.gh or self.mode: return
-        self.mode=mode; self.buffer.clear(); self.log.clear()
-        env=QProcessEnvironment.systemEnvironment()
-        env.insert("GH_HOST","github.com")
-        # Use the user's existing gh credential store, not app-managed tokens.
-        if mode!="login": env.insert("GH_PROMPT_DISABLED","1")
-        else: env.remove("GH_PROMPT_DISABLED")
-        self.process.setProcessEnvironment(env)
-        self.state()
-        self.process.start(self.gh,args)
+    def start(self,mode,fn):
+        if self.mode: return
+        self.mode=mode; self.cancel.clear(); self.log.clear(); self.state()
+        def work():
+            try: self.events.put(("done",fn()))
+            except (OSError,ValueError,RuntimeError,KeyError,TypeError) as exc: self.events.put(("error",str(exc)))
+        threading.Thread(target=work,daemon=True).start()
     def sign_in(self):
-        self.start("login",["auth","login","--hostname","github.com","--git-protocol","https","--web"])
+        def flow():
+            device=gh.start_device(self.client)
+            self.events.put(("code",device["user_code"]))
+            access=gh.poll_device(self.client,device,self.cancel)
+            if self.cancel.is_set(): raise ValueError("Cancelled")
+            return gh.validate_and_save(access)
+        self.start("login",flow)
+    def token_login(self):
+        access,ok=QInputDialog.getText(self,"Connect GitHub","Paste your own GitHub access token (repository-scoped where possible). It will be saved in Windows Credential Manager.",QLineEdit.EchoMode.Password)
+        if ok and access.strip(): self.start("login",lambda:gh.validate_and_save(access.strip()))
+    def sign_out(self):
+        try:
+            gh.logout(); self.rows=[]; self.render(); self.device_label.clear()
+            self.log.setPlainText("Signed out locally. Revoke the authorization on GitHub if desired.")
+        except (OSError,RuntimeError) as exc: self.log.setPlainText(str(exc))
+        self.state()
     def list_repos(self):
-        self.start("list",["api","--hostname","github.com","--paginate",
-            "user/repos?per_page=100&affiliation=owner,collaborator,organization_member&sort=updated",
-            "--jq",".[] | {full_name,default_branch,private}"])
+        self.start("list",lambda:gh.pages("/user/repos?per_page=100&affiliation=owner,collaborator,organization_member&sort=updated"))
     def list_branches(self):
         r=self.repos.currentData()
-        if r: self.start("branches",["api","--hostname","github.com","--paginate","repos/"+r["full_name"]+"/branches?per_page=100","--jq",".[].name"])
-    def output(self):
-        data=bytes(self.process.readAllStandardOutput())
-        if self.mode in ("list","branches"):
-            if len(self.buffer)+len(data)>8*1024*1024: self.process.kill(); return
-            self.buffer.extend(data)
-        else: self.log.insertPlainText(data.decode("utf-8",errors="replace"))
-    def errors(self):
-        self.log.insertPlainText(bytes(self.process.readAllStandardError()).decode("utf-8",errors="replace"))
-    def failed(self,error):
-        if error==QProcess.ProcessError.FailedToStart:
-            self.log.appendPlainText("GitHub CLI could not start.")
-            self.mode=None; self.state()
-    def finished(self,code,status):
-        self.output(); self.errors()
-        mode=self.mode; self.mode=None
-        if mode=="list" and code==0:
-            try:
-                rows=[json.loads(line) for line in self.buffer.decode("utf-8").splitlines() if line.strip()]
-                self.rows=[r for r in rows if isinstance(r,dict) and r.get("full_name") and r.get("default_branch")]
-                self.render()
-                self.log.appendPlainText(f"{len(self.rows)} accessible repositories.")
-            except (ValueError,UnicodeError,TypeError):
-                self.log.appendPlainText("Repository response could not be parsed.")
-        elif mode=="branches" and code==0:
-            branches=[line for line in self.buffer.decode("utf-8",errors="replace").splitlines() if line.strip()]
-            if branches:
-                branch,ok=QInputDialog.getItem(self,"Select branch","Repository branch",branches,0,False)
-                if ok: self.branch.setText(branch)
-            else: self.log.appendPlainText("No branches returned.")
-        elif code!=0:
-            self.log.appendPlainText("GitHub CLI failed. Sign in or inspect the error above.")
-        self.state()
-        if mode=="login" and code==0: self.list_repos()
+        if r: self.start("branches",lambda:gh.pages("/repos/"+r["full_name"]+"/branches?per_page=100"))
+    def drain(self):
+        while True:
+            try: event,value=self.events.get_nowait()
+            except queue.Empty: break
+            if event=="code":
+                self.device_label.setText("Enter this code on GitHub: "+str(value))
+                QApplication.clipboard().setText(str(value))
+                webbrowser.open("https://github.com/login/device")
+                continue
+            mode=self.mode; self.mode=None; self.state()
+            if event=="error": self.log.setPlainText(value); continue
+            if mode=="login":
+                self.device_label.clear(); self.list_repos()
+            elif mode=="list":
+                self.rows=[r for r in value if isinstance(r,dict) and r.get("full_name") and r.get("default_branch")]
+                self.render(); self.log.setPlainText(str(len(self.rows))+" accessible repositories.")
+            elif mode=="branches":
+                branches=[r["name"] for r in value if isinstance(r,dict) and r.get("name")]
+                if branches:
+                    branch,ok=QInputDialog.getItem(self,"Choose branch","Branch",branches,0,False)
+                    if ok: self.branch.setText(branch)
+                else: self.log.setPlainText("No branches returned.")
     def render(self,*_):
-        term=self.filter.text().strip().casefold()
-        self.repos.clear()
+        term=self.filter.text().strip().casefold(); self.repos.clear()
         for r in self.rows:
-            if term in r["full_name"].casefold():
-                self.repos.addItem(r["full_name"]+(" (private)" if r.get("private") else ""),r)
+            if term in r["full_name"].casefold(): self.repos.addItem(r["full_name"]+(" (private)" if r.get("private") else ""),r)
         self.choose()
     def choose(self,*_):
-        r=self.repos.currentData()
-        self.branch.setText(r["default_branch"] if r else "")
-        self.state()
+        r=self.repos.currentData(); self.branch.setText(r["default_branch"] if r else ""); self.state()
     def selection(self):
         r=self.repos.currentData()
         return (r["full_name"],self.branch.text().strip() or r["default_branch"]) if r else ("","")
     def reject(self):
-        self.mode=None
-        if self.process.state()!=QProcess.ProcessState.NotRunning:
-            self.process.kill(); self.process.waitForFinished(1000)
-        super().reject()
+        self.cancel.set(); self.timer.stop(); super().reject()

@@ -46,15 +46,11 @@ def plan(run_dir, candidate, repository, base):
     return repo,url,sha,data
 
 def create_pr(url,base,branch,title,body):
-    gh=shutil.which("gh")
-    if not gh: raise ValueError("Install GitHub CLI and sign in.")
+    from .github_native import api
     slug=url.removeprefix("https://github.com/").removesuffix(".git")
-    env=dict(os.environ,GH_PROMPT_DISABLED="1",GH_HOST="github.com")
-    p=subprocess.run([gh,"pr","create","--repo",slug,"--base",base,"--head",branch,
-        "--title",title,"--body",body],env=env,stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=90,text=True,encoding="utf-8",errors="replace")
-    if p.returncode: raise RuntimeError("PR creation failed: "+p.stderr[-2048:])
-    return p.stdout.strip()
+    result=api("/repos/"+slug+"/pulls","POST",{"base":base,"head":branch,"title":title,"body":body})
+    if not isinstance(result,dict) or not result.get("html_url"): raise RuntimeError("GitHub did not return a pull request URL.")
+    return result["html_url"]
 
 def publish(run_dir,candidate,repository,base,report_path):
     repo,url,sha,data=plan(run_dir,candidate,repository,base)
@@ -70,7 +66,8 @@ def publish(run_dir,candidate,repository,base,report_path):
         tmp.write_text(json.dumps(result,indent=2),encoding="utf-8")
         tmp.replace(report_path)
     try:
-        if not shutil.which("gh"): raise ValueError("Install GitHub CLI and sign in.")
+        from .github_native import token
+        token()
         with tempfile.TemporaryDirectory(prefix="catalyst-publish-") as td:
             root=Path(td); work=root/"repo"; patch=root/"verified.patch"
             git_call(root,"check-ref-format","refs/heads/"+base)

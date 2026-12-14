@@ -52,10 +52,22 @@ jobs:
           Invoke-WebRequest -Uri "https://github.com/GameTechDev/PresentMon/releases/download/v2.6.1/PresentMon-2.6.1-x64.exe" -OutFile "PresentMon.exe"
           $hash = (Get-FileHash PresentMon.exe -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($hash -ne "809c339627136cb618b1c702a330045614d90bed42a9a4c74f0d817d8142845a") { throw "PresentMon SHA256 mismatch" }
+      - name: Fetch pinned MinGit and public OAuth client ID
+        shell: pwsh
+        env:
+          OAUTH_CLIENT_ID: ${{ vars.CATALYST_GITHUB_CLIENT_ID }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          Invoke-WebRequest -Uri "https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.1/MinGit-2.56.1-64-bit.zip" -OutFile mingit.zip
+          if ((Get-FileHash mingit.zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne "4a92850b6e917da4fd010669b614b55dccf5b0ec333a534cc4be4700dfefdafd") { throw "MinGit SHA256 mismatch" }
+          Expand-Archive mingit.zip -DestinationPath mingit
+          & .\mingit\cmd\git.exe --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Set-Content -Encoding ascii github-client-id.txt "$env:OAUTH_CLIENT_ID"
       - name: Build single-file Studio EXE
         shell: pwsh
         run: |
-          python -m PyInstaller --noconfirm --clean --onefile --windowed --name CatalystStudio --paths . --noupx --add-binary "dist/CatalystEngine.exe;." --add-binary "PresentMon.exe;." --add-data "third_party/PresentMon-LICENSE.txt;third_party" packaging/studio_entry.py
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name CatalystStudio --paths . --noupx --add-binary "dist/CatalystEngine.exe;." --add-binary "PresentMon.exe;." --add-data "third_party/PresentMon-LICENSE.txt;third_party" --add-data "mingit;mingit" --add-data "github-client-id.txt;." packaging/studio_entry.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify standalone GUI and bundled engine
         shell: pwsh
@@ -101,7 +113,7 @@ jobs:
           }
           $source = Join-Path $env:RUNNER_TEMP "studio-artifact\CatalystStudio.exe"
           $exe = Get-Item $source
-          if ($exe.Length -ge 100MB) { throw "EXE exceeds the GitHub regular Git file limit; use the successful build artifact instead." }
+          if ($exe.Length -ge 100MB) { Write-Host "EXE exceeds repository file limit; download the successful workflow artifact."; exit 0 }
           $hash = (Get-FileHash $source -Algorithm SHA256).Hash.ToLowerInvariant()
           $publishedHash = Get-Content (Join-Path $env:RUNNER_TEMP "studio-artifact\SHA256.txt") -Raw
           if ($publishedHash -notmatch [regex]::Escape($hash)) { throw "EXE checksum mismatch" }

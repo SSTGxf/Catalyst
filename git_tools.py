@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 def find_git():
     # Preserve the invocation path: multicall binaries and wrappers may depend
@@ -13,6 +14,8 @@ def find_git():
         if not path.is_absolute() or not path.is_file():
             raise RuntimeError("CATALYST_GIT must name an existing absolute Git executable path")
         return str(path.absolute())
+    bundled=Path(getattr(sys,"_MEIPASS",Path(__file__).resolve().parent))/"mingit"/"cmd"/"git.exe"
+    if os.name=="nt" and bundled.is_file(): return str(bundled)
     found = shutil.which("git")
     if found:
         return str(Path(found).absolute())

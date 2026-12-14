@@ -39,7 +39,7 @@ from profiling.gpu.config import configure_gpu
 from profiling.gpu.runner import collect_gpu
 from profiling.gpu.objective import collect_objective, apply_wall_guard, objective_metric
 
-VERSION = "0.9.9-dev"
+VERSION = "0.9.9.1-dev"
 
 def command(value):
     if not isinstance(value, list) or not value or any(
@@ -351,7 +351,7 @@ def main():
     parser.add_argument("--import-source", help="Trusted local folder, ZIP, file or GitHub root URL")
     parser.add_argument("--import-dir", help="New directory for import receipt and optional Git snapshot")
     parser.add_argument("--import-branch", help="Optional GitHub branch")
-    parser.add_argument("--import-github-auth", action="store_true", help="Use existing GitHub CLI credentials for the selected GitHub clone")
+    parser.add_argument("--import-github-auth", action="store_true", help="Use Catalyst native GitHub credentials for the selected clone")
     parser.add_argument("--repo", help="Trusted local Git repo or clone URL")
     parser.add_argument("--config", help="Trusted JSON experiment configuration")
     parser.add_argument("--baseline", default="HEAD")
