@@ -1,1 +1,1 @@
-69d7f09701ea2dfee6d539384c351e1bbf19f396c1b4c60a63df45f7cbb5455b  CatalystStudio.exe
+a5e4083ec0d0c12cb3fc91e0f26f299c861c4f74e08b1f858d2afb688adec57e  CatalystStudio.exe
