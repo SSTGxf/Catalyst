@@ -46,10 +46,9 @@ def load_recovery(directory,expected,anchor,device=None):
             raise ValueError("Duplicate recovery configuration key")
         # Only known current evidence may seed or defer. Prior deferrals do not
         # become new observations, and failed experiments are eligible for retest.
-        if row.get("decision") in ("review_required","not_improved","recovery_deferred"):
+        if row.get("decision") in ("review_required","not_improved"):
             result[key]=row
     return result
 
 def stable_miss(row):
-    return ((row.get("decision")=="not_improved" and row.get("initial",{}).get("history_stable") is True)
-            or (row.get("decision")=="recovery_deferred" and row.get("recovered_decision")=="stable_non_improvement"))
+    return row.get("decision")=="not_improved" and row.get("initial",{}).get("history_stable") is True
