@@ -252,6 +252,7 @@ class Studio(QMainWindow):
         self.proc.finished.connect(self.finished)
         self.proc.errorOccurred.connect(self.process_error)
         self.mode = None
+        self.pending_launch=False
         self.started_at=None
         self.last_gpu_sample=time.monotonic()
         self.gpu_process=QProcess(self)
@@ -275,7 +276,7 @@ class Studio(QMainWindow):
         brandbox.addWidget(label("Optimization Engine for High-Performance Computing","muted"))
         top.addLayout(brandbox)
         top.addStretch()
-        top.addWidget(label("v0.8.3  •  dependency hotfix","muted"))
+        top.addWidget(label("v0.8.3  •  reliability","muted"))
         top.setContentsMargins(12,4,12,4)
         outer.addLayout(top)
         body = QHBoxLayout()
@@ -426,6 +427,7 @@ class Studio(QMainWindow):
             self.hw["GPU"][1].setVisible(usage is not None)
             if usage is not None: self.hw["GPU"][1].setValue(round(usage))
         except (ValueError,TypeError,UnicodeError):
+            if self.mode: return
             self.hw["GPU"][1].hide()
             self.hw["VRAM"][0].setText("Unavailable")
 
@@ -459,7 +461,7 @@ class Studio(QMainWindow):
         self.select_project(selected if selected is not None else self.combo.currentIndex())
 
     def select_project(self,index):
-        if self.proc.state()!=QProcess.ProcessState.NotRunning:
+        if self.mode or self.proc.state()!=QProcess.ProcessState.NotRunning:
             self.combo.blockSignals(True)
             self.combo.setCurrentIndex(self.projects.index(self.project))
             self.combo.blockSignals(False)
@@ -492,7 +494,7 @@ class Studio(QMainWindow):
         temp.replace(self.store/"projects.json")
 
     def add_project(self,edit=False):
-        if self.proc.state()!=QProcess.ProcessState.NotRunning:
+        if self.mode or self.proc.state()!=QProcess.ProcessState.NotRunning:
             return
         dialog=ProjectDialog(self,self.project if edit else None)
         if dialog.exec()!=QDialog.DialogCode.Accepted: return
@@ -620,7 +622,7 @@ class Studio(QMainWindow):
         settings.addStretch()
 
     def save_settings(self):
-        if self.proc.state()!=QProcess.ProcessState.NotRunning:
+        if self.mode or self.proc.state()!=QProcess.ProcessState.NotRunning:
             self.settings_status.setText("Wait for the active experiment to finish.")
             return
         values={k:v.text().strip() for k,v in self.setting_fields.items()}
@@ -651,14 +653,14 @@ class Studio(QMainWindow):
         self.refresh_page_state()
 
     def refresh_page_state(self):
-        busy=self.proc.state()!=QProcess.ProcessState.NotRunning
+        busy=bool(self.mode) or self.proc.state()!=QProcess.ProcessState.NotRunning
         self.edit_button.setEnabled(bool(self.project) and not busy)
         self.open_button.setEnabled(bool(self.project) and not busy)
         self.discovery_button.setEnabled(bool(self.project) and not busy)
         self.optimizer_button.setEnabled(bool(self.project) and not busy)
         self.review_button.setEnabled(bool(self.project) and not busy)
         self.resume_button.setEnabled(bool(self.folder and (self.folder/"patches"/"recovery-state.json").is_file() and (self.folder/"run.json").is_file()) and not busy)
-        self.stop_button.setEnabled(busy and self.mode=="Optimization" and self.folder is not None and not (self.folder/"stop.request").exists())
+        self.stop_button.setEnabled(busy and not self.pending_launch and self.mode=="Optimization" and self.folder is not None and not (self.folder/"stop.request").exists())
         self.export_patch_button.setEnabled(bool(self.run_data.get("completed")) and not busy)
         budget=self.run_data.get("report",{}).get("budget",{})
         elapsed=int(time.monotonic()-self.started_at) if self.started_at and busy else int(budget.get("elapsed_seconds",0))
@@ -680,7 +682,7 @@ class Studio(QMainWindow):
         if name=="Hardware": self.refresh_inventory()
 
     def open_run(self):
-        if self.proc.state()!=QProcess.ProcessState.NotRunning or not self.project: return
+        if self.mode or self.proc.state()!=QProcess.ProcessState.NotRunning or not self.project: return
         folder=QFileDialog.getExistingDirectory(self,"Open existing Catalyst Studio run",str(self.store/"runs"/self.project["id"]))
         if folder:
             self.folder=Path(folder)
@@ -695,15 +697,41 @@ class Studio(QMainWindow):
             (self.folder/"engine.log").write_text("",encoding="utf-8")
             self.hw["GPU"][1].hide()
             self.hw["VRAM"][0].setText("Sampling paused during benchmarks")
+        if mode=="Optimization": args=[*args,"--log-toolchain"]
         configure_engine(self.proc, args, self.settings)
         self.start.setEnabled(False)
         self.combo.setEnabled(False)
-        self.status.setText("● "+mode+" running")
+        self.pending_launch=True
+        self.launch_deadline=time.monotonic()+35
+        self.start_after_hardware()
+
+    def start_after_hardware(self):
+        """Drain bounded hardware probes before benchmarking; never require another click."""
+        if not self.pending_launch: return
+        if any(p.state()!=QProcess.ProcessState.NotRunning for p in (self.inventory,self.gpu_process)):
+            if time.monotonic()>=self.launch_deadline:
+                self.pending_launch=False
+                message="Hardware probe did not finish within 35 seconds. Experiment was not started; retry after the probe exits."
+                self.log.appendPlainText(message)
+                if self.folder and self.mode=="Optimization":
+                    (self.folder/"engine.log").write_text(message,encoding="utf-8")
+                self.status.setText("● Hardware probe timeout — experiment not started")
+                self.mode=None
+                self.start.setEnabled(True)
+                self.combo.setEnabled(True)
+                self.refresh_page_state()
+                return
+            self.status.setText("● Waiting for hardware sample — starts automatically")
+            self.refresh_page_state()
+            QTimer.singleShot(150,self.start_after_hardware)
+            return
+        self.pending_launch=False
+        self.status.setText("● "+self.mode+" running")
         self.proc.start()
         self.refresh_page_state()
 
     def discover(self):
-        if not self.project or self.proc.state()!=QProcess.ProcessState.NotRunning: return
+        if not self.project or self.mode or self.proc.state()!=QProcess.ProcessState.NotRunning: return
         root=self.store/"discovery"/self.project["id"]
         root.mkdir(parents=True,exist_ok=True)
         self.active_plan=root/uuid.uuid4().hex
@@ -722,7 +750,7 @@ class Studio(QMainWindow):
         self.launch("Discovery",args)
 
     def review_configuration(self):
-        if not self.project or self.proc.state()!=QProcess.ProcessState.NotRunning: return
+        if not self.project or self.mode or self.proc.state()!=QProcess.ProcessState.NotRunning: return
         p=self.project
         cfg=(read_json(p["config"],{}) if p.get("config") else None) or self.discovery.get("proposed_config") or {}
         manifest=(read_json(p["mutations"],{}) if p.get("mutations") else None) or self.discovery.get("proposed_manifest") or {}
@@ -789,10 +817,7 @@ class Studio(QMainWindow):
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.folder)))
 
     def optimize(self,resume=False):
-        if self.proc.state()!=QProcess.ProcessState.NotRunning: return
-        if self.gpu_process.state()!=QProcess.ProcessState.NotRunning or self.inventory.state()!=QProcess.ProcessState.NotRunning:
-            self.status.setText("● Hardware sample in progress; start again when it finishes")
-            return
+        if self.mode or self.proc.state()!=QProcess.ProcessState.NotRunning: return
         if not self.project:
             self.add_project()
             return
@@ -914,8 +939,8 @@ class Studio(QMainWindow):
         self.metrics["Best Time"].setText(fmt(best.get("result")," ms"))
         budget=self.run_data.get("report",{}).get("budget",{})
         self.metrics["Experiments"].setText(str(budget.get("experiments_used",len(rows))) + ("" if budget else " candidates"))
-        self.metrics["Validation"].setText("Tests passed" if best.get("validated") is True else "—")
-        self.metrics["Status"].setText("Reviewable" if winners else ("Running" if self.mode else "Idle"))
+        self.metrics["Validation"].setText("Tests passed" if best.get("validated") is True else ("Candidate tests passed" if rows and all(r["validated"] is True for r in rows) else "—"))
+        self.metrics["Status"].setText("Reviewable" if winners else ("Running" if self.mode else ("No approved candidate" if self.run_data.get("completed") else "Idle")))
         self.metrics["Performance Gain"].setStyleSheet("color:"+GREEN if winners else "")
         if getattr(self,"_last_rows",None)!=rows:
             history_rows=[(r["id"],r["rule"],r["path"],fmt(r["result"]),fmt(r["reduction"],"%"),
@@ -937,7 +962,7 @@ class Studio(QMainWindow):
         self.refresh_page_state()
 
     def closeEvent(self,event):
-        if self.proc.state()!=QProcess.ProcessState.NotRunning:
+        if self.mode or self.proc.state()!=QProcess.ProcessState.NotRunning:
             QMessageBox.warning(self,"Experiment running","Allow the engine to finish before closing. Abrupt termination may leave child processes.")
             event.ignore()
         else:

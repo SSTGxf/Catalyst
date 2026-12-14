@@ -6,6 +6,7 @@ from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 os.environ.setdefault("QT_QPA_PLATFORM","offscreen")
 from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QProcess
 from studio.app import Studio, STYLE, NAV_ITEMS
 app=QApplication([])
 app.setStyleSheet(STYLE)
@@ -28,4 +29,19 @@ with tempfile.TemporaryDirectory() as td:
     assert w.strategy.count()==4
     assert not w.stop_button.isEnabled()
     assert not w.resume_button.isEnabled()
+    # Force a hardware process in flight and verify automatic launch.
+    import time
+    for probe in (w.inventory,w.gpu_process):
+        if probe.state()!=QProcess.ProcessState.NotRunning:
+            probe.waitForFinished(25000)
+    w.gpu_process.start(sys.executable,["-c","import time; time.sleep(0.5); print('{}')"])
+    assert w.gpu_process.waitForStarted(5000)
+    w.launch("Smoke",["--version"])
+    assert w.pending_launch
+    deadline=time.monotonic()+15
+    while w.mode and time.monotonic()<deadline:
+        app.processEvents()
+        time.sleep(0.02)
+    assert w.mode is None and not w.pending_launch
+    assert "Engine ready" in w.status.text(), w.log.toPlainText()
     w.close()
