@@ -16,9 +16,10 @@ from .interactions import analyze_interactions
 from profiling.gpu.capabilities import host_profile
 from profiling.gpu.objective import objective_metric
 from .objectives import configure_objectives, validate_sources, measure, rank_candidates, conservative_vector, utility
-from .history import configure_history, Ledger, scope_key, candidate_key
+from .history import configure_history, Ledger, scope_key, candidate_key, device_identity
 from .recovery import fingerprint, load_recovery, stable_miss
 from .trials import baseline_anchor, assess_trial, consolidate
+from reporting.search_summary import render_search
 
 def configure_timing_policy(manifest):
     for key, default, low, high in (("max_relative_mad", .05, 0, 1), ("min_win_fraction", .8, .5, 1)):
@@ -203,10 +204,10 @@ def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=N
         anchor=baseline_anchor(baseline_report)
         if not math.isfinite(anchor) or anchor<=0:
             raise ValueError("Invalid baseline anchor")
-        (output/"recovery-state.json").write_text(json.dumps({"fingerprint":plan["recovery_fingerprint"],"baseline_anchor":anchor},indent=2),encoding="utf-8")
+        (output/"recovery-state.json").write_text(json.dumps({"fingerprint":plan["recovery_fingerprint"],"baseline_anchor":anchor,"device":device_identity(baseline_report)},indent=2),encoding="utf-8")
         recovered={}
         if resume_from:
-            recovered=load_recovery(resume_from,plan["recovery_fingerprint"],anchor)
+            recovered=load_recovery(resume_from,plan["recovery_fingerprint"],anchor,device_identity(baseline_report))
             recovery_summary["source"]=str(Path(resume_from).resolve())
             recovery_summary["loaded"]=len(recovered)
             for v in scheduler.pending:
@@ -361,7 +362,7 @@ def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=N
                 if ledger:
                     ledger.write(row["configuration_key"],row)
     ranked=rank_candidates(records,manifest)
-    return {"schema_version": 5, "mode": "mutation_search", "baseline": sha,
+    result={"schema_version": 5, "mode": "mutation_search", "baseline": sha,
             "baseline_measurements": baseline_report, "baseline_attempts":len(baseline_attempts), "manifest": manifest,
             "candidates": records, "generated": len(records),
             "search_plan":plan,
