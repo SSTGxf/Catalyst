@@ -4,6 +4,7 @@ import random
 from itertools import combinations, product
 from .composition import Candidate, compatible, MAX_EDITS
 from .rules import generate_edits
+from .measurement import configure_measurement
 from .interactions import pair_credit
 from .objectives import conservative_vector, utility
 
@@ -60,6 +61,7 @@ def configure_search(manifest):
     retries=manifest.setdefault("baseline_retries",0)
     if type(retries) is not int or not 0<=retries<=2:
         raise ValueError("baseline_retries must be 0–2")
+    configure_measurement(manifest)
     measurement_retries=manifest.setdefault("measurement_retries",0)
     if type(measurement_retries) is not int or not 0<=measurement_retries<=2:
         raise ValueError("measurement_retries must be 0–2")

@@ -19,6 +19,7 @@ from .objectives import configure_objectives, validate_sources, measure, rank_ca
 from .history import configure_history, Ledger, scope_key, candidate_key, device_identity
 from .recovery import fingerprint, load_recovery, stable_miss
 from .trials import baseline_anchor, assess_trial, consolidate
+from .measurement import next_config, sample_settings, can_retry, baseline_noise
 from reporting.search_summary import render_search
 
 def configure_timing_policy(manifest):
@@ -30,7 +31,7 @@ def configure_timing_policy(manifest):
 
 def load_manifest(path):
     data = json.loads(Path(path).read_text(encoding="utf-8"))
-    if not isinstance(data, dict) or set(data) - {"files", "rules", "max_candidates", "max_relative_mad", "min_win_fraction", "max_changes", "strategy", "seed", "pool_size", "domains", "exclude_combinations", "baseline_retries", "measurement_retries", "objectives", "primary_weight", "history", "max_experiments", "max_wall_seconds", "site_priorities", "progressive_depth", "finalists", "consolidate", "max_baseline_drift_percent"}:
+    if not isinstance(data, dict) or set(data) - {"files", "rules", "max_candidates", "max_relative_mad", "min_win_fraction", "max_changes", "strategy", "seed", "pool_size", "domains", "exclude_combinations", "baseline_retries", "measurement_retries", "objectives", "primary_weight", "history", "max_experiments", "max_wall_seconds", "site_priorities", "progressive_depth", "finalists", "consolidate", "max_baseline_drift_percent", "adaptive_sampling", "expected_baseline"}:
         raise ValueError("Invalid mutation manifest")
     files = data.get("files")
     if not isinstance(files, list) or not files or len(files) > 100 or any(
@@ -155,6 +156,8 @@ def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=N
             return run(["git", *args], clone, timeout, capture=capture)
         run(["git", "clone", "--no-hardlinks", "--", repo, str(clone)], root, timeout)
         sha = git("rev-parse", "--verify", "--end-of-options", baseline+"^{commit}", capture=True)
+        if manifest.get("expected_baseline") and sha!=manifest["expected_baseline"]:
+            raise ValueError("Reviewed source revision changed. Rescan and review the current project.")
         git("checkout", "--detach", sha)
         git("update-ref", "refs/heads/catalyst-search-baseline", sha)
         sources = {}
@@ -187,24 +190,30 @@ def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=N
         plan["baseline"]=sha
         (output/"plan.json").write_text(json.dumps(plan,indent=2,allow_nan=False)+"\n",encoding="utf-8")
         baseline_attempts=[]
+        baseline_sampling=[]
+        baseline_cfg=cfg
         for attempt in range(manifest["baseline_retries"]+1):
             if not budget_available():
                 raise RuntimeError("Experiment budget exhausted before stable baseline")
             experiment_count+=1
-            baseline_report=experiment(str(clone),cfg,sha,None)
+            baseline_report=experiment(str(clone),baseline_cfg,sha,None)
             baseline_attempts.append(baseline_report)
+            baseline_sampling.append(sample_settings(baseline_cfg))
             (output/f"baseline-attempt-{attempt+1:02d}.json").write_text(
                 json.dumps(baseline_report,indent=2,allow_nan=False)+"\n",encoding="utf-8")
             invalid=(baseline_report.get("validation",{}).get("status")=="failed"
                      or baseline_report.get("gpu_profile_status")=="failed"
                      or not baseline_report.get("configured_tests_passed"))
-            if not invalid and (not gpu or baseline_report.get("gpu_objective",{}).get("decision")=="baseline_only"):
+            decision=baseline_report.get("gpu_objective",{}).get("decision") if gpu else None
+            unstable=(not invalid and (decision=="unstable" or
+                       (manifest["adaptive_sampling"] and (not gpu or decision=="baseline_only")
+                        and baseline_noise(baseline_report)>manifest["max_relative_mad"])))
+            if not invalid and not unstable and (not gpu or decision=="baseline_only"):
                 break
-            # Retry only an explicitly unstable measurement, never a failed test,
-            # missing evidence or numerical mismatch. Every attempt is retained.
-            if invalid or baseline_report.get("gpu_objective",{}).get("decision")!="unstable" or attempt==manifest["baseline_retries"]:
+            if invalid or not unstable or attempt==manifest["baseline_retries"] or not budget_available() or stop_requested():
                 (output/"baseline-failure.json").write_text(json.dumps(baseline_report,indent=2,allow_nan=False)+"\n",encoding="utf-8")
                 raise RuntimeError("Baseline validation or measurement stability failed; see baseline-failure.json")
+            baseline_cfg=next_config(baseline_cfg,manifest["adaptive_sampling"])
         if manifest["objectives"]:
             baseline_secondary=measure(baseline_report,manifest,baseline_only=True)
             if baseline_secondary["status"]!="passed":
@@ -289,21 +298,26 @@ def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=N
             row["commit"] = candidate
             variants[key]=variant
             try:
+                phase_cfg=baseline_cfg
                 def phase_trial(phase,reserve):
-                    nonlocal experiment_count
+                    nonlocal experiment_count,phase_cfg
                     attempts=[]
                     for attempt in range(retries+1):
                         experiment_count+=1
-                        measurements=experiment(str(clone),cfg,sha,candidate)
+                        measurements=experiment(str(clone),phase_cfg,sha,candidate)
                         assessment=assess_trial(measurements,manifest,anchor,assess)
-                        attempts.append({"assessment":assessment,"measurements":measurements})
+                        attempts.append({"assessment":assessment,"measurements":measurements,"sampling":sample_settings(phase_cfg)})
+                        row[phase+"_sampling"]=sample_settings(phase_cfg)
                         row[phase]=assessment
                         row[phase+"_measurements"]=measurements
                         if len(attempts)>1: row[phase+"_attempts"]=attempts
                         # Only retry measurement instability; never retry a failed
                         # correctness gate or a stable non-improvement to find a win.
-                        if assessment["decision"]!="unstable" or attempt==retries or stop_requested() or not budget_available(1+reserve):
+                        threshold=(gpu["objective"]["min_improvement_percent"] if gpu else cfg["min_improvement_percent"])
+                        if (not can_retry(assessment,threshold,manifest["min_win_fraction"])
+                            or attempt==retries or stop_requested() or not budget_available(1+reserve)):
                             break
+                        phase_cfg=next_config(phase_cfg,manifest["adaptive_sampling"])
                     return row[phase]["decision"]
                 row["decision"] = phase_trial("initial",1)
                 if row["decision"]=="promising" and not budget_available():
@@ -391,7 +405,7 @@ def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=N
         stop_reason="user_stop_requested"
     ranked=rank_candidates(records,manifest)
     result={"schema_version": 5, "mode": "mutation_search", "baseline": sha,
-            "baseline_measurements": baseline_report, "baseline_attempts":len(baseline_attempts), "manifest": manifest,
+            "baseline_measurements": baseline_report, "baseline_attempts":len(baseline_attempts), "baseline_sampling":baseline_sampling, "manifest": manifest,
             "candidates": records, "generated": len(records),
             "search_plan":plan,
             "budget":{"experiments_used":experiment_count,"max_experiments":max_experiments,"elapsed_seconds":time.monotonic()-start,"stop_reason":stop_reason},
