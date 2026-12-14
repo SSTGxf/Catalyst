@@ -409,8 +409,8 @@ def main():
                 raise ValueError("GPU mutation search requires a configured GPU objective")
             if "candidate" in cfg.get("provenance", {}):
                 raise ValueError("Mutation mode cannot declare upstream identity for generated candidates")
-            if not args.patch_dir or args.candidate is not None or args.trace_dir or args.text:
-                raise ValueError("Mutation mode requires --patch-dir and excludes --candidate, --trace-dir and --text")
+            if not args.patch_dir or args.candidate is not None or args.trace_dir:
+                raise ValueError("Mutation mode requires --patch-dir and excludes --candidate and --trace-dir")
             manifest = load_manifest(args.mutations)
             report = search(args.repo, cfg, args.baseline, manifest, args.patch_dir, run, experiment, args.resume_from)
             report["catalyst_version"] = VERSION
@@ -423,7 +423,11 @@ def main():
         with report_path.open("x", encoding="utf-8") as f:
             json.dump(report, f, indent=2, allow_nan=False)
             f.write("\n")
-        print(render(report) if args.text else json.dumps(report, indent=2, allow_nan=False))
+        if args.text and args.mutations:
+            from reporting.search_summary import render_search
+            print(render_search(report))
+        else:
+            print(render(report) if args.text else json.dumps(report, indent=2, allow_nan=False))
         if (report.get("validation", {}).get("status") == "failed" or report.get("gpu_profile_status") == "failed"
             or report.get("gpu_objective", {}).get("decision") == "gpu_correctness_failed"
             or (args.candidate is None and report.get("gpu_objective", {}).get("decision") == "unstable")):
