@@ -332,6 +332,8 @@ def experiment(repo, cfg, baseline, candidate, trace_dir=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", action="version", version=VERSION)
+    parser.add_argument("--import-source", help="Trusted local folder, ZIP, file or GitHub root URL")
+    parser.add_argument("--import-dir", help="New directory for import receipt and optional Git snapshot")
     parser.add_argument("--repo", help="Trusted local Git repo or clone URL")
     parser.add_argument("--config", help="Trusted JSON experiment configuration")
     parser.add_argument("--baseline", default="HEAD")
@@ -361,6 +363,19 @@ def main():
         os.environ["CATALYST_CMAKE"] = args.cmake
     if args.python:
         os.environ["CATALYST_PYTHON"] = args.python
+    if args.import_source is not None:
+        if not args.import_dir or any((args.repo,args.config,args.report,args.discover,args.mutations,args.candidate,args.doctor)):
+            parser.error("--import-source requires --import-dir and excludes experiment options")
+        try:
+            from integration.project_import import import_project
+            import zipfile
+            print(json.dumps(import_project(args.import_source,args.import_dir),indent=2))
+            return 0
+        except (OSError,ValueError,RuntimeError,subprocess.SubprocessError,zipfile.BadZipFile) as exc:
+            print("Import failed: "+str(exc),file=sys.stderr)
+            return 1
+    if args.import_dir:
+        parser.error("--import-dir requires --import-source")
     if args.doctor:
         result = doctor()
         result["python"] = python_doctor()
@@ -422,7 +437,7 @@ def main():
             tools_status["python"]={"status":"not_required","required":False,"note":"No {python} token; explicit commands are validated by execution."}
         if args.log_toolchain:
             for name,info in tools_status.items():
-                print(f"{name}: {info['status']} — {info.get('executable',info.get('note',info.get('error','')))}",file=sys.stderr,flush=True)
+                print(f"{name}: {info['status']} | {info.get('executable',info.get('note',info.get('error','')))}",file=sys.stderr,flush=True)
         git_status = tools_status["git"]
         if git_status["status"] != "ok":
             raise RuntimeError(git_status["error"])
