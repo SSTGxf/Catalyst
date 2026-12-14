@@ -1,0 +1,3 @@
+# Pinyon Shift native test utilities
+
+Vendored from https://github.com/arcanite24/pinyon-shift/tree/v0.9.5/tools (BSD-3-Clause, see LICENSE). Only the render-test runner is adapted: installation-relative root and launcher/script lookups use the explicit CATALYST_PINYON_ROOT environment variable. Performance and image helpers are unchanged. No game assets or generated game code are included. The launcher package does not ship the render-test runner or its performance summarizer. The Catalyst adapter executes the runner with the existing installation's portable Python, in an isolated experiment state, without copying tools into the installed Pinyon source tree. No endorsement by Pinyon Shift contributors is implied.

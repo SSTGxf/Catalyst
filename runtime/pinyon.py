@@ -7,13 +7,18 @@ import shutil
 import stat
 import subprocess
 import statistics
+import sys
 from benchmarking.application import fingerprint
 from benchmarking.metrics import compare
 
 VERSION="0.9.5"
 BUILD=Path("out/build/win-amd64-release")
 ROUTE=Path("config/render-tests/fh1-open-world-performance.fh1test")
-RUNNER=Path("tools/run-fh1-render-test.py")
+RUNNER=Path("tools/run-fh1-render-test.py")  # upstream checkout location; not required in launcher payload
+LAUNCHER=Path("tools/launch-preview.ps1")
+
+def bundled_runner():
+    return Path(getattr(sys,"_MEIPASS",Path(__file__).resolve().parents[1]))/"third_party/pinyon-v0.9.5/run-fh1-render-test.py"
 EXE="pinyon_shift.exe"
 
 def read_json(p):
@@ -31,7 +36,7 @@ def installation_issues(root):
             problems.append("Unsupported repository in release metadata")
     except (OSError,ValueError,TypeError):
         problems.append("Missing or invalid config/release.json")
-    for file in (RUNNER,ROUTE,BUILD/EXE,BUILD/"pinyon_shift_build.json",
+    for file in (LAUNCHER,ROUTE,BUILD/EXE,BUILD/"pinyon_shift_build.json",
                  Path(".local/game/base/default.xex"),Path("tools/build-preview.ps1")):
         if not (root/file).is_file(): problems.append("Missing "+file.as_posix())
     return problems
@@ -129,21 +134,24 @@ def environment():
     # render state or candidate compilation into a different installation.
     return {k:v for k,v in os.environ.items() if not k.upper().startswith("PINYON_SHIFT_")}
 
-def command(argv,cwd,log,timeout):
+def command(argv,cwd,log,timeout,extra_env=None):
     print("CAR Pinyon: "+Path(argv[0]).name+" "+str(argv[1]),flush=True)
     with Path(log).open("xb") as out:
-        p=subprocess.run([str(a) for a in argv],cwd=cwd,env=environment(),
+        p=subprocess.run([str(a) for a in argv],cwd=cwd,env={**environment(),**(extra_env or {})},
                          stdin=subprocess.DEVNULL,stdout=out,stderr=subprocess.STDOUT,timeout=timeout)
     if p.returncode: raise RuntimeError("Pinyon command failed; see "+str(log))
 
 def run_case(root,seed,out,backend,timeout):
     python=tool_python(root)
-    args=[python,root/RUNNER,root/ROUTE,"--state-root",seed,"--output",out,
+    runner=bundled_runner()
+    if not runner.is_file() or not runner.with_name("summarize-performance.py").is_file():
+        raise RuntimeError("Catalyst bundled native runner is missing; use the updated Studio build")
+    args=[python,runner,root/ROUTE,"--state-root",seed,"--output",out,
           "--configuration","Release","--hidden","--timeout",str(timeout),
           "--game-argument=--gpu_backend="+backend]
     if backend=="vulkan" and (seed/"cache/shaders/shareable").is_dir():
         args.append("--seed-vulkan-shader-storage")
-    command(args,root,out.with_suffix(".log"),timeout+90)
+    command(args,root,out.with_suffix(".log"),timeout+90,extra_env={"CATALYST_PINYON_ROOT":str(root)})
     report=json.loads(read_json(out/"result.json"))
     if report.get("result")!="pass" or report.get("build",{}).get("record_matches_executable") is not True:
         raise RuntimeError("Native runner did not confirm a passing identified build")

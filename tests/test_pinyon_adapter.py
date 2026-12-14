@@ -2,15 +2,20 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from runtime.pinyon import prepared,discover,detection_details,metadata,BUILD,ROUTE,RUNNER,EXE,private_copy
+from runtime.pinyon import prepared,discover,detection_details,metadata,BUILD,ROUTE,RUNNER,EXE,private_copy,LAUNCHER,bundled_runner
 from benchmarking.application import fingerprint
 
 class PinyonTests(unittest.TestCase):
     def fixture(self,root):
-        for path in (RUNNER,ROUTE,BUILD/EXE,Path(".local/game/base/default.xex"),Path("tools/build-preview.ps1")):
+        for path in (LAUNCHER,ROUTE,BUILD/EXE,Path(".local/game/base/default.xex"),Path("tools/build-preview.ps1")):
             p=root/path; p.parent.mkdir(parents=True,exist_ok=True); p.write_bytes(b"fixture")
         p=root/"config/release.json"; p.write_text(json.dumps({"version":"0.9.5","repository":"https://github.com/arcanite24/pinyon-shift"}))
         (root/BUILD/"pinyon_shift_build.json").write_text(json.dumps({"executable_sha256":fingerprint(root/BUILD/EXE)}))
+    def test_bundled_runner_available(self):
+        runner=bundled_runner()
+        self.assertTrue(runner.is_file())
+        self.assertTrue(runner.with_name('summarize-performance.py').is_file())
+        compile(runner.read_text(encoding='utf-8'),str(runner),'exec')
     def test_detect_and_identity(self):
         with tempfile.TemporaryDirectory() as td:
             root=Path(td)/"PinyonShift"/"source"/"0.9.5"; self.fixture(root)
