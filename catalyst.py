@@ -349,6 +349,8 @@ def main():
     parser.add_argument("--discover", action="store_true", help="Read-only local Git project discovery")
     parser.add_argument("--plan-dir", help="New directory for reviewable discovery proposals")
     parser.add_argument("--build-system", choices=("cmake","python","cargo","msbuild","make"))
+    parser.add_argument("--gpu-device", help="Exact Vulkan device name for a recognized automatic project adapter")
+    parser.add_argument("--gpu-index", type=int, default=0, help="Vulkan device index for automatic project adapter")
     parser.add_argument("--benchmark-json", help="Explicit JSON array of benchmark arguments for discovery")
     parser.add_argument("--profile-report", help="Matching baseline Catalyst profile JSON for discovery priorities")
     parser.add_argument("--compiler-cache", action="store_true", help="Propose an existing ccache/sccache launcher for CMake")
@@ -393,8 +395,9 @@ def main():
                     raise ValueError("Profile report exceeds discovery limit")
                 profile=json.loads(p.read_text(encoding="utf-8"))
             benchmark=json.loads(args.benchmark_json) if args.benchmark_json else None
+            if not 0<=args.gpu_index<=1024: raise ValueError("Invalid GPU index")
             result=discover(args.repo,args.baseline,benchmark,args.build_system,args.compiler_cache,profile,
-                            load_config(args.config) if args.config else None)
+                            load_config(args.config) if args.config else None,args.gpu_device,args.gpu_index)
             if args.plan_dir:
                 out=Path(args.plan_dir)
                 out.mkdir(parents=True,exist_ok=False)

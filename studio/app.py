@@ -293,7 +293,7 @@ class Studio(QMainWindow):
         brandbox.addWidget(label("Optimization Engine for High-Performance Computing","muted"))
         top.addLayout(brandbox)
         top.addStretch()
-        top.addWidget(label("v0.8.4  •  project imports","muted"))
+        top.addWidget(label("v0.8.5  •  automatic integration","muted"))
         top.setContentsMargins(12,4,12,4)
         outer.addLayout(top)
         body = QHBoxLayout()
@@ -611,6 +611,13 @@ class Studio(QMainWindow):
         self.benchmark_input=QLineEdit()
         self.benchmark_input.setPlaceholderText('Optional benchmark argument array: ["./benchmark","--iterations","100"]')
         discovery.addWidget(self.benchmark_input)
+        self.gpu_device_input=QLineEdit("AMD Radeon RX 5700 XT")
+        self.gpu_device_input.setPlaceholderText("Exact Vulkan GPU name for native benchmark")
+        discovery.addWidget(self.gpu_device_input)
+        self.gpu_index_input=QSpinBox(); self.gpu_index_input.setRange(0,1024); self.gpu_index_input.setPrefix("Vulkan device index: ")
+        discovery.addWidget(self.gpu_index_input)
+        self.use_saved_config=QCheckBox("Use existing reviewed experiment instead of automatic plan")
+        discovery.addWidget(self.use_saved_config)
         self.discovery_button=action(discovery,"Scan committed project",self.discover)
         self.review_button=action(discovery,"Review and save proposed configuration",self.review_configuration)
         self.discovery_path=label("No discovery report yet.","muted")
@@ -805,7 +812,9 @@ class Studio(QMainWindow):
                 except ValueError:
                     QMessageBox.warning(self,"Benchmark","Enter a nonempty JSON array of argument strings."); return
                 args+=["--benchmark-json",json.dumps(command)]
-        elif self.project.get("config"): args+=["--config",self.project["config"]]
+        elif self.use_saved_config.isChecked() and self.project.get("config"): args+=["--config",self.project["config"]]
+        if self.gpu_device_input.text().strip(): args+=["--gpu-device",self.gpu_device_input.text().strip()]
+        args+=["--gpu-index",str(self.gpu_index_input.value())]
         args+=["--baseline",self.baseline_input.text().strip() or "HEAD"]
         self.launch("Discovery",args)
 
@@ -817,11 +826,11 @@ class Studio(QMainWindow):
         def suggestion(key):
             paths=suggestions.get(key,[])
             return read_json(paths[0],{}) if paths else {}
-        cfg=(read_json(p["config"],{}) if p.get("config") else None) or self.discovery.get("proposed_config") or suggestion("config") or {}
-        manifest=(read_json(p["mutations"],{}) if p.get("mutations") else None) or self.discovery.get("proposed_manifest") or suggestion("mutations") or {}
+        cfg=self.discovery.get("proposed_config") or (read_json(p["config"],{}) if p.get("config") else None) or suggestion("config") or {}
+        manifest=self.discovery.get("proposed_manifest") or (read_json(p["mutations"],{}) if p.get("mutations") else None) or suggestion("mutations") or {}
         dialog=QDialog(self); dialog.setWindowTitle("Review trusted experiment and mutations"); dialog.resize(900,650)
         layout=QVBoxLayout(dialog)
-        warning=label("Review executable argument arrays, correctness tests and opt-in mutation sites. Saving does not execute any commands.","muted"); warning.setWordWrap(True); layout.addWidget(warning)
+        warning=label("Review build commands, correctness tests, GPU identity and explicitly listed mutation alternatives. Saving approves the plan but does not execute commands.","muted"); warning.setWordWrap(True); layout.addWidget(warning)
         editors=[]
         for title,obj in (("Experiment configuration",cfg),("Mutation configuration",manifest)):
             layout.addWidget(label(title,"section"))
@@ -842,6 +851,8 @@ class Studio(QMainWindow):
                 path=root/(key+".json")
                 path.write_text(json.dumps(obj,indent=2,allow_nan=False),encoding="utf-8")
                 p[key]=str(path)
+            if self.discovery.get("baseline") and self.discovery.get("proposed_manifest"):
+                self.baseline_input.setText(self.discovery["baseline"])
             self.save_projects(); self.refresh_page_context()
             self.status.setText("● Reviewed configuration saved; engine validates on launch")
         except (ValueError,OSError,TypeError,AttributeError) as exc:
@@ -965,6 +976,7 @@ class Studio(QMainWindow):
 
     def render_discovery(self):
         rows=[(r["rule"],r["path"]+":"+str(r["line"]),"Marked") for r in self.discovery.get("marked_sites",[])]
+        rows += [(r["rule"],r["path"]+":"+str(r["line"]),"Automatic — review") for r in self.discovery.get("automatic_sites",[])]
         rows += [(r["kind"],r["path"]+":"+str(r["line"]),"Static hint") for r in self.discovery.get("static_suggestions",[])]
         rows += [("Blocker",b,"Review") for b in self.discovery.get("blockers",[])]
         fill(self.opportunities,rows)

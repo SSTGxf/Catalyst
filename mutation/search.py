@@ -159,7 +159,8 @@ def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=N
         sources = {}
         source_bytes=0
         for path in manifest["files"]:
-            git("ls-files", "--error-unmatch", "--", ":(literal)"+path, capture=True)
+            try: git("ls-files", "--error-unmatch", "--", ":(literal)"+path, capture=True)
+            except RuntimeError as exc: raise ValueError("Mutation file not present in the selected committed source: "+path+". Scan and review a project-specific configuration.") from exc
             source = clone/path
             if not source.is_file() or source.is_symlink() or source.resolve() != clone.resolve()/path:
                 raise ValueError("Expected a regular tracked source file: "+path)
@@ -174,6 +175,8 @@ def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=N
         if not space.groups:
             raise ValueError("No eligible mutation sites in selected baseline. Scan and review a fresh plan.")
         scheduler=Scheduler(space)
+        if any(e.rule.startswith("glsl_lds_padding_") for group in space.groups for e in group) and not (gpu and "biocompute_tune" in gpu):
+            raise ValueError("Marker-free GEMM padding requires the native BioCompute tune GPU objective")
         if not (gpu and ("dispatch" in gpu or "biocompute" in gpu or "frames" in gpu or "biocompute_tune" in gpu)) and any(e.rule.startswith(("glsl_define_","hlsl_define_","glsl_lds_padding_")) for group in space.groups for e in group):
             raise ValueError("Shader mutations require GPU objective and correctness tests")
         plan={"space":space.describe(),"strategy":scheduler.strategy,"seed":manifest["seed"],"pool_count":scheduler.pool_count,
@@ -391,7 +394,7 @@ def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=N
             "ranked_review_candidates":ranked,
             "review_required": sum(r["decision"] == "review_required" for r in records),
             "objective": objective_metric(baseline_report["gpu_objective"]) if gpu else "process_wall_clock_seconds",
-            "limitations": ["Only marked source sites are transformed.",
+            "limitations": ["Only explicitly marked or reviewed supported automatic source sites are transformed.",
                             "Configured tests do not establish program equivalence.",
                             "Wall-clock heuristics and repeat trials are not statistical proof.",
                             "No candidate is merged or pushed; patches require manual review.",
