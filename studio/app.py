@@ -74,8 +74,8 @@ QProgressBar { background:#303137; border:0; border-radius:3px; text-align:right
 QProgressBar::chunk { background:#31cd61; border-radius:3px; }
 QScrollArea { border:0; }
 """
-NAV_ITEMS = ("Dashboard","Projects","Discovery","Optimizer","Live Monitor","Validation","Patch Review","Experiment Log","Hardware","Settings")
-NAV_ICONS = ("⌂","▱","⌕","⚒","⌁","✓","〈/〉","▤","▣","⚙")
+NAV_ITEMS = ("Dashboard","Projects","Benchmarks","Discovery","Optimizer","Live Monitor","Validation","Patch Review","Experiment Log","Hardware","Settings")
+NAV_ICONS = ("⌂","▱","◷","⌕","⚒","⌁","✓","〈/〉","▤","▣","⚙")
 
 def catalyst_icon():
     pix = QPixmap(64,64)
@@ -293,7 +293,7 @@ class Studio(QMainWindow):
         brandbox.addWidget(label("Optimization Engine for High-Performance Computing","muted"))
         top.addLayout(brandbox)
         top.addStretch()
-        top.addWidget(label("v0.8.6  •  adaptive measurement","muted"))
+        top.addWidget(label("v0.8.7  •  application benchmarking","muted"))
         top.setContentsMargins(12,4,12,4)
         outer.addLayout(top)
         body = QHBoxLayout()
@@ -602,6 +602,25 @@ class Studio(QMainWindow):
         self.edit_button=action(actions,"Edit selected project",lambda:self.add_project(True))
         self.open_button=action(actions,"Open previous run",self.open_run)
         projects.addLayout(actions)
+        benches=page("Benchmarks","Benchmark trusted finite application workloads without source code.")
+        self.app_baseline=QLineEdit(); self.app_candidate=QLineEdit()
+        self.app_baseline.setPlaceholderText("Absolute executable path")
+        self.app_candidate.setPlaceholderText("Optional second version")
+        for field,title in ((self.app_baseline,"Baseline executable"),(self.app_candidate,"Candidate executable")):
+            benches.addWidget(label(title))
+            row=QHBoxLayout(); row.addWidget(field,1)
+            action(row,"Browse",lambda checked=False,f=field:f.setText(QFileDialog.getOpenFileName(self,"Select executable")[0] or f.text()))
+            benches.addLayout(row)
+        self.app_args=QLineEdit("[]"); self.app_candidate_args=QLineEdit("[]")
+        for field,title in ((self.app_args,"Baseline argv (JSON array)"),(self.app_candidate_args,"Candidate argv (JSON array)")):
+            benches.addWidget(label(title)); benches.addWidget(field)
+        self.app_samples=QSpinBox(); self.app_samples.setRange(3,31); self.app_samples.setValue(9); self.app_samples.setPrefix("Samples: ")
+        benches.addWidget(self.app_samples)
+        self.app_telemetry=QCheckBox("Collect process CPU/RAM telemetry in separate runs")
+        benches.addWidget(self.app_telemetry)
+        self.app_start=action(benches,"Run application benchmark",self.benchmark_application)
+        self.app_result=QPlainTextEdit(); self.app_result.setReadOnly(True)
+        benches.addWidget(self.app_result,1)
         discovery=page("Discovery","Inspect committed source and review proposed optimization opportunities.")
         self.discovery_detail=table(["Rule / type","Source / blocker","Evidence"])
         discovery.addWidget(self.discovery_detail,1)
@@ -720,6 +739,7 @@ class Studio(QMainWindow):
 
     def refresh_page_state(self):
         busy=bool(self.mode) or self.proc.state()!=QProcess.ProcessState.NotRunning
+        self.app_start.setEnabled(not busy)
         self.edit_button.setEnabled(bool(self.project) and not busy)
         self.open_button.setEnabled(bool(self.project) and not busy)
         self.discovery_button.setEnabled(bool(self.project) and not busy)
@@ -796,6 +816,26 @@ class Studio(QMainWindow):
         self.status.setText("● "+self.mode+" running")
         self.proc.start()
         self.refresh_page_state()
+
+    def benchmark_application(self):
+        if self.mode or self.proc.state()!=QProcess.ProcessState.NotRunning: return
+        try:
+            def target(field,args):
+                path=Path(field.text()).expanduser()
+                values=json.loads(args.text())
+                if not path.is_absolute() or not path.is_file() or not isinstance(values,list) or any(not isinstance(v,str) or not v for v in values):
+                    raise ValueError("Select an executable and a JSON array of argument strings")
+                return {"argv":[str(path),*values],"cwd":str(path.parent)}
+            cfg={"baseline":target(self.app_baseline,self.app_args),"samples":self.app_samples.value(),"telemetry":self.app_telemetry.isChecked()}
+            if self.app_candidate.text().strip(): cfg["candidate"]=target(self.app_candidate,self.app_candidate_args)
+            folder=self.store/"benchmarks"/uuid.uuid4().hex
+            folder.mkdir(parents=True)
+            config=folder/"config.json"; self.app_report=folder/"report.json"
+            config.write_text(json.dumps(cfg),encoding="utf-8")
+            self.app_result.setPlainText("Running finite workload. Report: "+str(self.app_report))
+            self.launch("Benchmark",["--app-benchmark",str(config),"--report",str(self.app_report)])
+        except (OSError,ValueError) as exc:
+            self.app_result.setPlainText(str(exc))
 
     def discover(self):
         if not self.project or self.mode or self.proc.state()!=QProcess.ProcessState.NotRunning: return
@@ -954,6 +994,8 @@ class Studio(QMainWindow):
             self.refresh_page_context()
             self.refresh()
             return
+        if self.mode=="Benchmark":
+            self.app_result.setPlainText(("Report: "+str(self.app_report)+"\n"+self.app_report.read_text(encoding="utf-8")) if code==0 and self.app_report.is_file() else self.log.toPlainText())
         if self.mode=="Discovery" and self.active_plan and code==0:
             self.discovery=read_json(self.active_plan/"discovery.json",{}) or {}
             (self.active_plan.parent/"latest.json").write_text(json.dumps(self.discovery),encoding="utf-8")

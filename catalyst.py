@@ -331,6 +331,7 @@ def experiment(repo, cfg, baseline, candidate, trace_dir=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--app-benchmark", help="Trusted application benchmark JSON (no Git required)")
     parser.add_argument("--version", action="version", version=VERSION)
     parser.add_argument("--import-source", help="Trusted local folder, ZIP, file or GitHub root URL")
     parser.add_argument("--import-dir", help="New directory for import receipt and optional Git snapshot")
@@ -365,6 +366,21 @@ def main():
         os.environ["CATALYST_CMAKE"] = args.cmake
     if args.python:
         os.environ["CATALYST_PYTHON"] = args.python
+    if args.app_benchmark:
+        if not args.report or any((args.repo,args.config,args.mutations,args.discover,args.import_source,args.doctor,args.candidate,args.patch_dir,args.resume_from,args.text)):
+            parser.error("--app-benchmark requires --report and excludes Git experiment options")
+        try:
+            from benchmarking.application import benchmark
+            path=Path(args.report)
+            if path.exists(): raise ValueError("Report already exists")
+            result=benchmark(json.loads(Path(args.app_benchmark).read_text(encoding="utf-8")))
+            with path.open("x",encoding="utf-8") as f:
+                json.dump(result,f,indent=2,allow_nan=False)
+            print(json.dumps(result,indent=2,allow_nan=False))
+            return 0
+        except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as exc:
+            print("Application benchmark failed: "+str(exc),file=sys.stderr)
+            return 1
     if args.import_source is not None:
         if not args.import_dir or any((args.repo,args.config,args.report,args.discover,args.mutations,args.candidate,args.doctor)):
             parser.error("--import-source requires --import-dir and excludes experiment options")
