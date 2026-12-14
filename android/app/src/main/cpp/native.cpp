@@ -144,7 +144,9 @@ struct Workload {
         check(vkEndCommandBuffer(c.cmd),"end command");check(vkResetFences(c.dev,1,&c.fence),"reset fence");
         VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};si.commandBufferCount=1;si.pCommandBuffers=&c.cmd;
         check(vkQueueSubmit(c.queue,1,&si,c.fence),"submit");
-        check(vkWaitForFences(c.dev,1,&c.fence,VK_TRUE,10000000000ULL),"wait GPU");
+        VkResult waited=vkWaitForFences(c.dev,1,&c.fence,VK_TRUE,10000000000ULL);
+        // Do not destroy submitted buffers/pipelines while the queue is using them.
+        if(waited!=VK_SUCCESS){vkDeviceWaitIdle(c.dev);check(waited,"wait GPU");}
         for(size_t i=0;i<ref.size();++i)if(!std::isfinite(out.ptr[i])||std::abs(out.ptr[i]-ref[i])>0.002f+0.0002f*std::abs(ref[i]))throw std::runtime_error("GEMM numerical validation failed");
         uint64_t ticks[2]{};check(vkGetQueryPoolResults(c.dev,c.qp,0,2,sizeof(ticks),ticks,sizeof(uint64_t),VK_QUERY_RESULT_64_BIT|VK_QUERY_RESULT_WAIT_BIT),"read GPU timestamp");
         uint64_t delta=ticks[1]-ticks[0];if(c.bits<64)delta&=(uint64_t(1)<<c.bits)-1;

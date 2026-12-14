@@ -23,7 +23,7 @@ public final class MainActivity extends Activity {
     private final ArrayList<Button> buttons=new ArrayList<>();
     private TextView hardware,project,log,status;
     private Button reportButton,patchButton;
-    private volatile boolean destroyed;
+    private volatile boolean destroyed, foreground;
     private boolean busy;
     private ProjectScan scan;
     private byte[] reference;
@@ -61,6 +61,7 @@ public final class MainActivity extends Activity {
         patchButton=button(root,"Export reviewed shader patch",()->save(PATCH,"catalyst-mobile.patch","text/plain"));
         text(root,"EXPERIMENT LOG",16,orange);log=text(root,"",12,white);
         try{reference=asset("gemm_tuned.comp");}catch(Exception e){append(e.toString());}
+        try{report=new String(ProjectScan.read(openFileInput("latest-report.json"),4*1024*1024),StandardCharsets.UTF_8);}catch(IOException ignored){}
         updateButtons();work(()->refreshHardware());
     }
     private byte[] asset(String name)throws IOException{return ProjectScan.read(getAssets().open(name),1024*1024);}
@@ -83,7 +84,7 @@ public final class MainActivity extends Activity {
         if(Build.VERSION.SDK_INT<29)return -1;
         PowerManager p=(PowerManager)getSystemService(POWER_SERVICE);return p==null?-1:p.getCurrentThermalStatus();
     }
-    private void guard(){if(destroyed||Thread.currentThread().isInterrupted())throw new IllegalStateException("Cancelled");
+    private void guard(){if(destroyed||!foreground||Thread.currentThread().isInterrupted())throw new IllegalStateException("Cancelled");
         if(thermal()>=PowerManager.THERMAL_STATUS_SEVERE)throw new IllegalStateException("Thermal status severe or above. Allow the phone to cool.");}
     private JSONObject device()throws JSONException{
         ActivityManager am=(ActivityManager)getSystemService(ACTIVITY_SERVICE);ActivityManager.MemoryInfo m=new ActivityManager.MemoryInfo();am.getMemoryInfo(m);
@@ -107,7 +108,8 @@ public final class MainActivity extends Activity {
         if(request==FOLDER||request==ZIP){
             scan=null;patch=null;project.setText("Scanning selected source…");updateButtons();
             work(()->{if(reference==null)throw new IOException("Reference shader missing");ProjectScan p=new ProjectScan(reference);
-                if(request==FOLDER)p.folder(getContentResolver(),uri);else p.zip(getContentResolver().openInputStream(uri));
+                try{if(request==FOLDER)p.folder(getContentResolver(),uri);else p.zip(getContentResolver().openInputStream(uri));}
+                catch(Exception e){runOnUiThread(()->{if(!destroyed)project.setText("Import failed — see log");});throw e;}
                 scan=p;runOnUiThread(()->{if(!destroyed)project.setText(p.description());});
             });
         }else if(request==REPORT||request==PATCH){
@@ -183,5 +185,7 @@ public final class MainActivity extends Activity {
         try(FileOutputStream out=openFileOutput("latest-report.json",MODE_PRIVATE)){out.write(value.getBytes(StandardCharsets.UTF_8));}
         report=value;patch=diff;
     }
+    @Override protected void onStart(){super.onStart();foreground=true;}
+    @Override protected void onStop(){foreground=false;super.onStop();}
     @Override protected void onDestroy(){destroyed=true;worker.shutdownNow();super.onDestroy();}
 }
