@@ -372,7 +372,7 @@ class Studio(QMainWindow):
         brandbox.addWidget(label("Optimization Engine for High-Performance Computing","muted"))
         top.addLayout(brandbox)
         top.addStretch()
-        top.addWidget(label("v0.9.9.1-dev  •  Studio","muted"))
+        top.addWidget(label("v0.9.9.2-dev  •  Studio","muted"))
         top.setContentsMargins(12,4,12,4)
         outer.addLayout(top)
         body = QHBoxLayout()
@@ -792,6 +792,7 @@ class Studio(QMainWindow):
         if self.mode or self.proc.state()!=QProcess.ProcessState.NotRunning: return
         destination=self.store/"imports"/uuid.uuid4().hex
         self.pending_import=(dict(p),previous,destination)
+        self.auto_scan_after_import=True
         self.navigate("Live Monitor")
         args=["--import-source",p["source"],"--import-dir",str(destination)]
         if p.get("github_auth"): args+=["--import-github-auth"]
@@ -813,7 +814,9 @@ class Studio(QMainWindow):
                  import_baseline=receipt["baseline"],import_receipt=str(destination/"import.json"))
         if receipt.get("kind")=="github" and receipt.get("branch"):
             p["github_branch"]=receipt["branch"]
+        p.pop("auto_configuration",None)
         if previous is not None:
+            previous.pop("auto_configuration",None)
             previous.update(p)
             i=self.projects.index(previous)
         else:
@@ -821,7 +824,7 @@ class Studio(QMainWindow):
             self.projects.append(p)
             i=len(self.projects)-1
         self.save_projects()
-        self.baseline_input.setText("HEAD")
+        self.baseline_input.setText(receipt["baseline"])
         self.log.appendPlainText("\nImported "+receipt["kind"]+" source. Review configurations before running.")
         for warning in receipt.get("warnings",[]): self.log.appendPlainText(warning)
         for kind,paths in receipt.get("suggestions",{}).items():
@@ -1124,7 +1127,9 @@ class Studio(QMainWindow):
     def refresh_page_context(self):
         p=self.project or {}
         self.dashboard_project.setText("Project: "+p.get("name","No project selected"))
-        self.project_overview.setText("Revision: "+str(p.get("import_baseline","Not pinned"))+" · Branch: "+str(p.get("github_branch","Local"))+" · "+("Reviewed configuration ready" if p.get("config") and p.get("mutations") else "Review workload and mutation configuration"))
+        auto=p.get("auto_configuration",{})
+        readiness=("Ready to optimize" if auto.get("ready") else "Blocked: "+"; ".join(auto.get("blockers",[]))) if auto else "Configure selected project"
+        self.project_overview.setText("Revision: "+str(p.get("import_baseline","Not pinned"))+" · Branch: "+str(p.get("github_branch","Local"))+" · "+readiness)
         for context in self.context_labels.values():
             context.setText("Workspace: "+p.get("name","No project selected"))
         fill(self.project_table,[(x["name"],(x.get("source_kind","git")+": "+x.get("source",x["repo"])),x.get("config",""),x.get("mutations","")) for x in self.projects])
@@ -1138,11 +1143,12 @@ class Studio(QMainWindow):
 
     def refresh_page_state(self):
         busy=bool(self.mode) or self.proc.state()!=QProcess.ProcessState.NotRunning
-        self.start.setEnabled(bool(self.project) and not busy and not self.queue_running)
+        ready=bool(self.project and all(self.project.get(k) and Path(self.project[k]).is_file() for k in ("config","mutations")))
+        self.start.setEnabled(ready and not busy and not self.queue_running)
         self.github_button.setEnabled(not busy and not self.queue_running)
         self.account_button.setEnabled(not busy and not self.queue_running)
         self.github_sync.setEnabled(not busy and not self.queue_running and bool(self.project and self.project.get("source_kind")=="github"))
-        self.enqueue_button.setEnabled(not busy and not self.queue_running and bool(self.project))
+        self.enqueue_button.setEnabled(not busy and not self.queue_running and ready)
         self.queue_start.setEnabled(not busy and not self.queue_running and bool(self.queue))
         self.queue_clear.setEnabled(not self.queue_running and bool(self.queue))
         self.queue_info.setText(("Queue running · " if self.queue_running else "Queue · ")+str(len(self.queue))+" waiting: "+", ".join(j["name"] for j in self.queue) if self.queue or self.queue_running else "Queue empty")
@@ -1159,7 +1165,9 @@ class Studio(QMainWindow):
         self.compare_reports_button.setEnabled(not busy and not self.queue_running)
         self.portability_button.setEnabled(not busy and not self.queue_running)
         self.discovery_button.setEnabled(bool(self.project) and not busy and not self.queue_running)
-        self.optimizer_button.setEnabled(bool(self.project) and not busy and not self.queue_running)
+        self.optimizer_button.setEnabled(ready and not busy and not self.queue_running)
+        self.start.setToolTip("Start configured optimization" if ready else "Scan project and resolve configuration blockers in Discovery")
+        self.optimizer_button.setToolTip(self.start.toolTip())
         self.review_button.setEnabled(bool(self.project) and not busy and not self.queue_running)
         self.workload_button.setEnabled(bool(self.project) and not busy and not self.queue_running)
         self.profile_button.setEnabled(bool(self.project and self.project.get("config")) and not busy and not self.queue_running)
@@ -1444,7 +1452,8 @@ class Studio(QMainWindow):
         root=self.store/"discovery"/self.project["id"]
         root.mkdir(parents=True,exist_ok=True)
         self.active_plan=root/uuid.uuid4().hex
-        args=["--repo",self.project["repo"],"--discover","--plan-dir",str(self.active_plan)]
+        args=["--repo",self.project["repo"],"--discover","--plan-dir",str(self.active_plan),"--auto-configure"]
+        if self.project.get("import_receipt"): args+=["--managed-receipt",self.project["import_receipt"]]
         if self.build_choice.currentIndex() or self.benchmark_input.text().strip():
             if self.build_choice.currentIndex(): args+=["--build-system",self.build_choice.currentText()]
             if self.benchmark_input.text().strip():
@@ -1735,9 +1744,6 @@ class Studio(QMainWindow):
         if not all(p.get(k) and Path(p[k]).is_file() for k in ("config","mutations")):
             QMessageBox.warning(self,"Review required","Import reviewed experiment and mutation JSON files in Projects. Discovery proposals are not approved automatically.")
             return
-        if QMessageBox.question(self,"Start trusted experiment",
-            "Catalyst executes commands from the selected repository and configurations with your account privileges. Worktrees are not a security sandbox.\n\nRun the reviewed configurations? No patch will be applied automatically.")!=QMessageBox.StandardButton.Yes:
-            return
         previous=self.folder if resume else None
         if previous and not (previous/"patches"/"recovery-state.json").is_file(): return
         manifest=read_json(previous/"mutations.json" if previous else p["mutations"],None)
@@ -1761,8 +1767,21 @@ class Studio(QMainWindow):
         config=meta.get("config",p["config"])
         if previous and meta.get("repo")!=p["repo"]:
             QMessageBox.warning(self,"Recovery","Selected repository does not match the original run."); return
+        try:
+            from integration.autoconfig import validate_plan
+            with tempfile.TemporaryDirectory() as td:
+                mp=Path(td)/"mutations.json"; mp.write_text(json.dumps(manifest),encoding="utf-8")
+                baseline=validate_plan(p["repo"],baseline,config,mp)
+            manifest["expected_baseline"]=baseline
+            workload=read_json(config,{}) or {}
+        except (OSError,ValueError,RuntimeError,TypeError) as exc:
+            QMessageBox.warning(self,"Configuration blocked",str(exc)+"\nRescan the selected repository."); self.navigate("Discovery"); return
+        if QMessageBox.question(self,"Approve optimization",p["name"]+" · "+baseline[:12]+"\nBuild: "+json.dumps(workload.get("build",[]))+"\nTests: "+json.dumps(workload.get("test",[]))+"\nBenchmark: "+json.dumps(workload.get("benchmark",[]))+"\n\nRun these trusted commands with your account privileges? Worktrees are not a sandbox. No patch is applied automatically.")!=QMessageBox.StandardButton.Yes: return
         self.folder=self.store/"runs"/p["id"]/(datetime.now().strftime("%Y%m%d-%H%M%S")+"-"+uuid.uuid4().hex[:8])
         self.folder.mkdir(parents=True)
+        config_snapshot=self.folder/"config.json"
+        config_snapshot.write_text(json.dumps(workload,indent=2),encoding="utf-8")
+        config=str(config_snapshot)
         (self.folder/"mutations.json").write_text(json.dumps(manifest,indent=2),encoding="utf-8")
         (self.folder/"run.json").write_text(json.dumps({"baseline":baseline,"config":config,"repo":p["repo"]}),encoding="utf-8")
         self.selected_id=None
@@ -1803,6 +1822,7 @@ class Studio(QMainWindow):
                 self.build_choice.setCurrentIndex(0)
                 self.benchmark_input.clear()
                 self.use_saved_config.setChecked(False)
+                self.baseline_input.setText(self.project["import_baseline"])
                 QTimer.singleShot(0,self.discover)
             return
         if self.mode=="Runtime":
@@ -1826,6 +1846,14 @@ class Studio(QMainWindow):
         if self.mode=="Discovery" and self.active_plan and code==0:
             self.discovery=read_json(self.active_plan/"discovery.json",{}) or {}
             (self.active_plan.parent/"latest.json").write_text(json.dumps(self.discovery),encoding="utf-8")
+            auto=self.discovery.get("auto_configuration",{})
+            if self.project and auto:
+                self.project["auto_configuration"]=auto
+                self.project["config"]=auto.get("files",{}).get("experiment.json","") if auto.get("ready") else ""
+                self.project["mutations"]=auto.get("files",{}).get("mutations.json","") if auto.get("ready") else ""
+                self.baseline_input.setText(auto["baseline"])
+                self.save_projects()
+                self.log.appendPlainText("\n"+("Ready to optimize · local configuration selected" if auto.get("ready") else "Configuration blocked: "+"; ".join(auto.get("blockers",[]))))
             self.render_discovery()
             self.log.appendPlainText("\nReview proposals in: "+str(self.active_plan))
         stopped=self.mode=="Optimization" and self.folder and (self.folder/"stop.request").exists()
@@ -1851,7 +1879,7 @@ class Studio(QMainWindow):
         rows=[(r["rule"],r["path"]+":"+str(r["line"]),"Marked") for r in self.discovery.get("marked_sites",[])]
         rows += [(r["rule"],r["path"]+":"+str(r["line"]),"Automatic — review") for r in self.discovery.get("automatic_sites",[])]
         rows += [(r["kind"],r["path"]+":"+str(r["line"]),"Static hint") for r in self.discovery.get("static_suggestions",[])]
-        rows += [("Blocker",b,"Review") for b in self.discovery.get("blockers",[])]
+        rows += [("Blocker",b,"Resolve") for b in dict.fromkeys(self.discovery.get("blockers",[])+self.discovery.get("auto_configuration",{}).get("blockers",[]))]
         fill(self.opportunities,rows)
         fill(self.discovery_detail,rows)
         if self.active_plan: self.discovery_path.setText("Discovery plan: "+str(self.active_plan))

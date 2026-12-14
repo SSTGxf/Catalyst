@@ -39,7 +39,7 @@ from profiling.gpu.config import configure_gpu
 from profiling.gpu.runner import collect_gpu
 from profiling.gpu.objective import collect_objective, apply_wall_guard, objective_metric
 
-VERSION = "0.9.9.1-dev"
+VERSION = "0.9.9.2-dev"
 
 def command(value):
     if not isinstance(value, list) or not value or any(
@@ -123,6 +123,9 @@ def run(argv, cwd, timeout, capture=False, env=None):
         argv = [find_git(), *argv[1:]]
     elif argv and argv[0] == "cmake":
         argv = [find_cmake(), *argv[1:]]
+    elif argv and argv[0] == "ctest":
+        cmake=Path(find_cmake()); sibling=cmake.with_name("ctest"+cmake.suffix)
+        if sibling.is_file(): argv=[str(sibling),*argv[1:]]
     argv = resolve_argv(argv, cwd)
     start = time.perf_counter_ns()
     # Disk-backed output avoids unbounded RAM consumption from noisy builds.
@@ -385,6 +388,8 @@ def main():
     parser.add_argument("--python", help="Absolute target Python executable path")
     parser.add_argument("--cmake", help="Absolute CMake executable path (optional portable installation)")
     parser.add_argument("--discover", action="store_true", help="Read-only local Git project discovery")
+    parser.add_argument("--auto-configure",action="store_true",help="Generate pinned local configuration after discovery")
+    parser.add_argument("--managed-receipt",help="Managed import receipt for local clone configuration")
     parser.add_argument("--plan-dir", help="New directory for reviewable discovery proposals")
     parser.add_argument("--build-system", choices=("cmake","python","cargo","msbuild","make"))
     parser.add_argument("--gpu-device", help="Exact Vulkan device name for a recognized automatic project adapter")
@@ -506,6 +511,8 @@ def main():
         result["python"] = python_doctor()
         print(json.dumps(result,indent=2))
         return 0 if result["git"]["status"] == "ok" else 1
+    if (args.auto_configure or args.managed_receipt) and (not args.discover or not args.plan_dir): parser.error("Automatic configuration requires discovery and a new plan directory")
+    if args.managed_receipt and not args.auto_configure: parser.error("Managed receipt requires automatic configuration")
     if args.discover:
         if not args.repo or any((args.mutations,args.candidate,args.patch_dir,args.trace_dir,args.resume_from,args.text)):
             parser.error("--discover requires --repo and excludes experiment options")
@@ -520,10 +527,13 @@ def main():
             benchmark=json.loads(args.benchmark_json) if args.benchmark_json else None
             if not 0<=args.gpu_index<=1024: raise ValueError("Invalid GPU index")
             result=discover(args.repo,args.baseline,benchmark,args.build_system,args.compiler_cache,profile,
-                            load_config(args.config) if args.config else None,args.gpu_device,args.gpu_index)
+                            load_config(args.config) if args.config else None,args.gpu_device,args.gpu_index,autonomous=args.auto_configure)
             if args.plan_dir:
                 out=Path(args.plan_dir)
                 out.mkdir(parents=True,exist_ok=False)
+                if args.auto_configure:
+                    from integration.autoconfig import materialize
+                    materialize(args.repo,result,out,args.managed_receipt)
                 for filename,value in (("discovery.json",result),("config.proposed.json",result["proposed_config"]),
                                        ("mutations.proposed.json",result["proposed_manifest"])):
                     if value is not None:

@@ -194,6 +194,8 @@ def details(entry):
         row(str(r.get("metric","Historical baseline")),r.get("baseline_ms"),r.get("candidate_ms"),r.get("change_percent"),
             str(r.get("signal",""))+" · positive change means slower","ms")
     elif mode=="Discovery" and r:
+        if r.get("auto_configuration"):
+            auto=r["auto_configuration"]; row("Optimization readiness",note="Ready" if auto.get("ready") else "; ".join(auto.get("blockers",[])))
         for key in ("marked_sites","automatic_sites","static_suggestions","blockers"):
             row(key.replace("_"," ").title(),len(r.get(key,[])),note="Static discovery, not a benchmark")
     elif mode=="Import" and r:

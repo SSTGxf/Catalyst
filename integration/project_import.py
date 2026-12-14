@@ -239,8 +239,8 @@ def import_project(value,destination,branch=None,github_auth=False):
             head=git_call(repo,"rev-parse","--verify","HEAD^{commit}")
             repo_path=str(dest/"repo")
         suggestions={}
-        for key,names in (("config",(".catalyst/experiment.json","catalyst.json","examples/mutation-benchmark-stable.json","examples/mutation-benchmark.json")),
-                          ("mutations",(".catalyst/mutations.json","mutations.json","examples/mutations.json"))):
+        for key,names in (("config",(".catalyst/experiment.json","catalyst.json")),
+                          ("mutations",(".catalyst/mutations.json","mutations.json"))):
             suggestions[key]=[str(Path(repo_path)/n) for n in names if (repo/n).is_file()]
         receipt={"schema_version":1,"kind":kind,"source":original,"repo":repo_path,
                  "baseline":head,"warnings":warnings,"suggestions":suggestions,

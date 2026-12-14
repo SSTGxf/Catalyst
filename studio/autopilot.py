@@ -71,6 +71,10 @@ def prepare_job(store,project,manifest,baseline):
         p=Path(td)/"manifest.json"
         p.write_text(json.dumps(m),encoding="utf-8")
         load_manifest(p)
+    from integration.autoconfig import validate_plan
+    with tempfile.TemporaryDirectory() as td:
+        mp=Path(td)/"mutations.json"; mp.write_text(json.dumps(m),encoding="utf-8")
+        validate_plan(project["repo"],sha,path,mp)
     # Preserve the original JSON format; the CLI loads and validates it again.
     return dict(project_id=project["id"],name=project["name"],repo=project["repo"],baseline=sha,
                 config=snapshot,manifest=m)

@@ -22,7 +22,7 @@ class Edit:
     stop: int
     replacement_lines: tuple
 
-RULES = ("cpp_unroll", "python_range_sum", "glsl_define", "cpp_define", "hlsl_define", "cpp_constexpr", "python_int", "glsl_lds_padding", "python_auto_range_sum", "python_auto_copy_len", "python_auto_invariant", "cpp_simd_hint", "cpp_cache_block", "cmake_compiler_option", "cmake_ipo", "cpp_unsigned_div_pow2", "cmake_pgo", "sdk_literal")
+RULES = ("cpp_unroll", "python_range_sum", "glsl_define", "cpp_define", "hlsl_define", "cpp_constexpr", "python_int", "glsl_lds_padding", "python_auto_range_sum", "python_auto_copy_len", "python_auto_invariant", "cpp_simd_hint", "cpp_cache_block", "cmake_compiler_option", "cmake_ipo", "cpp_unsigned_div_pow2", "cmake_pgo", "sdk_literal", "cmake_auto_native")
 CPP = {".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".hh"}
 
 def _python_comments(text):
@@ -53,6 +53,9 @@ def generate_edits(path, original, rules):
     except UnicodeDecodeError:
         return
     lines = text.splitlines(keepends=True)
+    if "cmake_auto_native" in rules:
+        from .native_auto import sites as native_sites
+        yield from native_sites(path,text,Edit)
     if suffix in CPP and "cpp_unsigned_div_pow2" in rules:
         from .clang_rules import unsigned_div_sites
         yield from unsigned_div_sites(path,text,Edit)

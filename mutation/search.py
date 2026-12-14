@@ -31,7 +31,7 @@ def configure_timing_policy(manifest):
 
 def load_manifest(path):
     data = json.loads(Path(path).read_text(encoding="utf-8"))
-    if not isinstance(data, dict) or set(data) - {"files", "rules", "max_candidates", "max_relative_mad", "min_win_fraction", "max_changes", "strategy", "seed", "pool_size", "domains", "exclude_combinations", "baseline_retries", "measurement_retries", "objectives", "primary_weight", "history", "max_experiments", "max_wall_seconds", "site_priorities", "progressive_depth", "finalists", "consolidate", "max_baseline_drift_percent", "adaptive_sampling", "expected_baseline", "iterative_refinement", "cache_target_bytes", "parent_confirmation", "reprofile_confirmed", "literal_variants"}:
+    if not isinstance(data, dict) or set(data) - {"files", "rules", "max_candidates", "max_relative_mad", "min_win_fraction", "max_changes", "strategy", "seed", "pool_size", "domains", "exclude_combinations", "baseline_retries", "measurement_retries", "objectives", "primary_weight", "history", "max_experiments", "max_wall_seconds", "site_priorities", "progressive_depth", "finalists", "consolidate", "max_baseline_drift_percent", "adaptive_sampling", "expected_baseline", "iterative_refinement", "cache_target_bytes", "parent_confirmation", "reprofile_confirmed", "literal_variants", "profile_initial"}:
         raise ValueError("Invalid mutation manifest")
     files = data.get("files")
     if not isinstance(files, list) or not files or len(files) > 100 or any(
@@ -137,7 +137,7 @@ def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=N
     cfg = copy.deepcopy(cfg)
     from integration.build_cache import independent
     profile_argv=cfg.get("profiling",{}).get("command",cfg["benchmark"])
-    can_reprofile=bool(manifest["reprofile_confirmed"] and not gpu and len(profile_argv)>=2 and profile_argv[0]=="{python}" and (not profile_argv[1].startswith("-") or profile_argv[1]=="-m" and len(profile_argv)>2))
+    can_reprofile=bool((manifest["reprofile_confirmed"] or manifest["profile_initial"]) and not gpu and len(profile_argv)>=2 and profile_argv[0]=="{python}" and (not profile_argv[1].startswith("-") or profile_argv[1]=="-m" and len(profile_argv)>2))
     cfg["profiling"] = {"gpu":copy.deepcopy(gpu)} if gpu else {}
     output = Path(output).resolve()
     output.mkdir(parents=True, exist_ok=False)
@@ -277,6 +277,25 @@ def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=N
                     # Historical evidence provides ranking hints only.
                     scheduler.seed_history(variant,confirmed[0])
                     history_summary["prior_confirmed_candidates"]+=1
+        initial_profile={"status":"not_requested"}
+        if manifest["profile_initial"] and not stop_requested() and budget_available(3):
+            experiment_count+=1
+            stage("Independent baseline bottleneck profile")
+            try:
+                profile_cfg=copy.deepcopy(cfg)
+                if not gpu:
+                    profile_cfg["profiling"]={"telemetry":True}
+                    if can_reprofile: profile_cfg["profiling"].update(python=True,command=profile_argv)
+                evidence=experiment(str(clone),profile_cfg,sha,None)
+                initial_profile={"status":"measured" if evidence.get("configured_tests_passed") and evidence.get("benchmark_status")=="completed" else "unavailable","evidence":evidence}
+                if can_reprofile and initial_profile["status"]=="measured":
+                    from integration.hotspots import map_hotspots
+                    sites=[{"path":g[0].path,"line":g[0].line} for g in space.groups]
+                    scheduler.dynamic_priorities=map_hotspots(evidence,sha,sites,sources)
+                    initial_profile["priorities"]=scheduler.dynamic_priorities
+            except (OSError,ValueError,RuntimeError,KeyError,TypeError,subprocess.TimeoutExpired) as exc:
+                initial_profile={"status":"unavailable","error":str(exc)[-4096:]}
+            (output/"baseline-profile.json").write_text(json.dumps(initial_profile,indent=2,allow_nan=False),encoding="utf-8")
         variants={}
         def evaluate_variant(variant,selection):
             nonlocal experiment_count
@@ -464,7 +483,7 @@ def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=N
             "candidates": records, "generated": len(records),
             "search_plan":plan,
             "budget":{"experiments_used":experiment_count,"max_experiments":max_experiments,"elapsed_seconds":time.monotonic()-start,"stop_reason":stop_reason},
-            "stage_timeline":stage_events,
+            "stage_timeline":stage_events,"initial_profile":initial_profile,
             "history":history_summary,"recovery":recovery_summary,"finalists":finalists,"consolidation":consolidation,"pareto_frontier":[r["id"] for r in ranked if r["pareto_optimal"]],
             "fresh_evaluations":sum(r["decision"] not in ("historical_deferred","recovery_deferred") for r in records),
             "interaction_analysis":analyze_interactions(records),

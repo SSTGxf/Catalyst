@@ -56,6 +56,7 @@ def configure_search(manifest):
     cache=manifest.get("cache_target_bytes")
     if cache is not None and (type(cache) is not int or not 1<=cache<=2**40):
         raise ValueError("Invalid cache_target_bytes")
+    if type(manifest.setdefault("profile_initial",False)) is not bool: raise ValueError("profile_initial must be boolean")
     if type(manifest.setdefault("reprofile_confirmed",False)) is not bool:
         raise ValueError("reprofile_confirmed must be boolean")
     if type(manifest.setdefault("iterative_refinement",False)) is not bool:
@@ -89,7 +90,7 @@ class ParameterSpace:
         from .sdk import literal_edits
         for path,source in sources.items():
             for edit in chain(generate_edits(path,source,manifest["rules"]),literal_edits(path,source,manifest)):
-                if edit.rule.startswith(("glsl_lds_padding_","python_auto_")) and edit.rule not in manifest["domains"].get(site_key(edit),[]):
+                if edit.rule.startswith(("glsl_lds_padding_","python_auto_","cmake_auto_native_")) and edit.rule not in manifest["domains"].get(site_key(edit),[]):
                     continue
                 count+=1
                 if count>MAX_EDITS:

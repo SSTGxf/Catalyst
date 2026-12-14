@@ -89,7 +89,7 @@ def hints(path,source):
                 break
     return result[:40]
 
-def discover(repo,baseline="HEAD",benchmark=None,build_system=None,compiler_cache=False,profile=None,experiment_config=None,gpu_device=None,gpu_index=0):
+def discover(repo,baseline="HEAD",benchmark=None,build_system=None,compiler_cache=False,profile=None,experiment_config=None,gpu_device=None,gpu_index=0,autonomous=False):
     repo=Path(repo).expanduser().resolve()
     if not repo.is_dir():
         raise ValueError("Discovery requires a local Git repository")
@@ -191,18 +191,22 @@ def discover(repo,baseline="HEAD",benchmark=None,build_system=None,compiler_cach
     for path,source in scanned.items():
         if PurePosixPath(path).suffix.lower() not in LANGUAGES and PurePosixPath(path).name!="CMakeLists.txt":
             continue
-        for edit in generate_edits(path,source,[r for r in RULES if r!="glsl_lds_padding" and not r.startswith("python_auto_")]):
+        for edit in generate_edits(path,source,[r for r in RULES if r not in ("glsl_lds_padding","cmake_auto_native") and not r.startswith("python_auto_")]):
             if len(marked)>=1024:
                 truncated=True
                 break
             marked.append({"path":path,"line":edit.line,"rule":edit.rule})
         if len(potential)<500:
             potential.extend(hints(path,source)[:500-len(potential)])
+    if autonomous:
+        from .autoconfig import cmake_workloads,choose_build
+        benchmarks.extend(cmake_workloads(scanned))
     chosen=build_system
     if chosen and chosen not in builds:
         raise ValueError("Requested build system was not discovered")
     if not chosen and len(systems)==1:
         chosen=systems[0]["name"]
+    if autonomous and not chosen: chosen=choose_build(systems,tests,benchmarks)
     blockers=[]
     config=None
     automatic=[]
@@ -234,6 +238,9 @@ def discover(repo,baseline="HEAD",benchmark=None,build_system=None,compiler_cach
                             ((chosen=="python" and b["kind"]=="python_script") or (chosen=="make" and b["kind"]=="make_target"))]
         if benchmark is None and len(compatible_benches)==1:
             benchmark=compatible_benches[0]
+        if autonomous and benchmark is None and chosen=="cmake":
+            candidates=[b for b in benchmarks if b["kind"]=="cmake_ctest_workload"]
+            if candidates: benchmark=candidates[0]["command"]
         if benchmark is None:
             blockers.append("Select a representative benchmark command and workload settings")
         else:
@@ -259,6 +266,17 @@ def discover(repo,baseline="HEAD",benchmark=None,build_system=None,compiler_cach
                 truncated=True
                 break
             automatic.append({"path":path,"line":edit.line,"rule":edit.rule})
+    if autonomous and chosen=="cmake" and config:
+        # Restrict automatic compiler changes to the executable actually measured when known.
+        from mutation.native_auto import targets
+        selected_target=next((b["target"] for b in benchmarks if b.get("command")==config["benchmark"] and b["kind"]=="cmake_ctest_workload"),None)
+        for path,source in scanned.items():
+            if PurePosixPath(path).name!="CMakeLists.txt": continue
+            text=source.decode("utf-8",errors="replace")
+            allowed={i+1 for i,target,_ in targets(text) if selected_target is None or target==selected_target}
+            for edit in generate_edits(path,source,["cmake_auto_native"]):
+                if edit.line in allowed and len(automatic)+len(marked)<1024:
+                    automatic.append({"path":path,"line":edit.line,"rule":edit.rule})
     approved=[m for m in marked if (gpu or not m["rule"].startswith(("glsl_define_","hlsl_define_"))) and
               (not m["rule"].startswith("cmake_pgo_") or config and config.get("pgo",{}).get("switch_file")==m["path"])]+automatic
     # Never let a file-level rule allowlist implicitly enable unrelated markers.
@@ -278,6 +296,9 @@ def discover(repo,baseline="HEAD",benchmark=None,build_system=None,compiler_cach
             from profiling.cpu_cache import cache_inventory,suggested_target
             target=suggested_target(cache_inventory())
             if target is not None: manifest["cache_target_bytes"]=target
+        if autonomous:
+            manifest["profile_initial"]=True
+            manifest["reprofile_confirmed"]=True
         if len(domains)>1:
             manifest["iterative_refinement"]=True
             manifest["parent_confirmation"]=True
@@ -305,7 +326,24 @@ def discover(repo,baseline="HEAD",benchmark=None,build_system=None,compiler_cach
     if not manifest and not approved:
         blockers.append("No eligible reviewed mutation rule for this source; static hints alone cannot generate safe candidates")
     required={"cmake":["cmake","ctest"],"python":["python"],"make":["make"],"cargo":["cargo","rustc"],"msbuild":["msbuild"]}.get(chosen,[])
-    readiness=[{"tool":tool,"status":"found" if shutil.which(tool) else "not found on PATH","path":shutil.which(tool) or ""} for tool in required]
+    readiness=[]
+    for tool in required:
+        path=shutil.which(tool)
+        if autonomous:
+            try:
+                if tool=="python":
+                    from profiling.base import python_executable
+                    path=python_executable()
+                elif tool in ("cmake","ctest"):
+                    from toolchain import find_cmake
+                    cmake=Path(find_cmake())
+                    if tool=="cmake": path=str(cmake)
+                    else:
+                        sibling=cmake.with_name("ctest"+cmake.suffix)
+                        path=str(sibling) if sibling.is_file() else path
+            except (OSError,ValueError,RuntimeError): pass
+            if not path: blockers.append("Required tool not detected: "+tool+"; configure toolchain in Settings.")
+        readiness.append({"tool":tool,"status":"found" if path else "not found","path":path or ""})
     return {"schema_version":1,"baseline":sha,"source":"committed_git_tree","review_required":True,
             "tracked_files":len(entries),"ignored_files":ignored,"scanned_files":len(scanned),"scanned_bytes":nbytes,
             "scan_truncated":truncated,"languages":dict(languages),"build_systems":systems,"selected_build_system":chosen,
