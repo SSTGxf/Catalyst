@@ -581,19 +581,6 @@ class Studio(QMainWindow):
         self.combo.clear()
         for p in self.projects: self.combo.addItem(p["name"])
         self.combo.blockSignals(False)
-        while self.cards.count():
-            item=self.cards.takeAt(0)
-            if item.widget(): item.widget().deleteLater()
-        for i,p in enumerate(self.projects):
-            b=QPushButton("◇  "+p["name"])
-            b.setObjectName("project")
-            b.setCheckable(True)
-            b.clicked.connect(lambda checked=False,j=i:self.combo.setCurrentIndex(j))
-            self.cards.addWidget(b)
-        add=QPushButton("+  Import Project")
-        add.clicked.connect(lambda:self.add_project(False))
-        self.cards.addWidget(add)
-        self.cards.addStretch()
         self.select_project(selected if selected is not None else self.combo.currentIndex())
 
     def select_project(self,index):
@@ -606,8 +593,6 @@ class Studio(QMainWindow):
         self.combo.blockSignals(True)
         self.combo.setCurrentIndex(index)
         self.combo.blockSignals(False)
-        for i in range(len(self.projects)):
-            self.cards.itemAt(i).widget().setChecked(i==index)
         self.selected_id=None
         self.discovery={}
         self.active_plan=None
