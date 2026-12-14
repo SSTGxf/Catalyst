@@ -74,8 +74,8 @@ QProgressBar { background:#303137; border:0; border-radius:3px; text-align:right
 QProgressBar::chunk { background:#31cd61; border-radius:3px; }
 QScrollArea { border:0; }
 """
-NAV_ITEMS = ("Dashboard","Projects","Benchmarks","Runtime","Discovery","Optimizer","Live Monitor","Validation","Patch Review","Experiment Log","Hardware","Settings")
-NAV_ICONS = ("⌂","▱","◷","▶","⌕","⚒","⌁","✓","〈/〉","▤","▣","⚙")
+NAV_ITEMS = ("Dashboard","Projects","Benchmarks","Runtime","Pinyon","Discovery","Optimizer","Live Monitor","Validation","Patch Review","Experiment Log","Hardware","Settings")
+NAV_ICONS = ("⌂","▱","◷","▶","P","⌕","⚒","⌁","✓","〈/〉","▤","▣","⚙")
 
 def catalyst_icon():
     pix = QPixmap(64,64)
@@ -293,7 +293,7 @@ class Studio(QMainWindow):
         brandbox.addWidget(label("Optimization Engine for High-Performance Computing","muted"))
         top.addLayout(brandbox)
         top.addStretch()
-        top.addWidget(label("v0.9.5  •  autonomous runtime","muted"))
+        top.addWidget(label("v0.9.6  •  integrated Pinyon runtime","muted"))
         top.setContentsMargins(12,4,12,4)
         outer.addLayout(top)
         body = QHBoxLayout()
@@ -640,6 +640,7 @@ class Studio(QMainWindow):
         self.refresh_benchmark_history()
         runtime=page("Runtime","Record a finite foreground Windows game workload, then replay and compare builds.")
         self.car_base=QLineEdit(); self.car_candidate=QLineEdit(); self.car_pm=QLineEdit(); self.car_plan=QLineEdit()
+        if (ROOT/"PresentMon.exe").is_file(): self.car_pm.setText(str(ROOT/"PresentMon.exe"))
         for field,title in ((self.car_base,"Original game EXE"),(self.car_candidate,"Optional modified game EXE"),(self.car_pm,"PresentMon EXE"),(self.car_plan,"Replay JSON (existing for comparison)")):
             runtime.addWidget(label(title))
             row=QHBoxLayout(); row.addWidget(field,1)
@@ -663,6 +664,27 @@ class Studio(QMainWindow):
         self.car_compare=action(row,"Run baseline / comparison",self.compare_runtime)
         runtime.addLayout(row)
         self.car_result=QPlainTextEdit(); self.car_result.setReadOnly(True); runtime.addWidget(self.car_result,1)
+        pinyon=page("Pinyon","Native Pinyon Shift 0.9.5 route, baseline repeatability and isolated compiler tuning. No desktop recording required.")
+        self.pinyon_root=QLineEdit()
+        row=QHBoxLayout(); row.addWidget(self.pinyon_root,1)
+        action(row,"Browse",self.pick_pinyon)
+        action(row,"Detect",self.detect_pinyon)
+        pinyon.addWidget(label("Prepared installation source folder")); pinyon.addLayout(row)
+        self.pinyon_backend=QComboBox(); self.pinyon_backend.addItems(["vulkan","d3d11"])
+        self.pinyon_captures=QSpinBox(); self.pinyon_captures.setRange(3,9); self.pinyon_captures.setValue(3)
+        self.pinyon_pixel=QSpinBox(); self.pinyon_pixel.setRange(0,255); self.pinyon_pixel.setValue(0)
+        self.pinyon_changed=QSpinBox(); self.pinyon_changed.setRange(0,10000); self.pinyon_changed.setValue(0)
+        form=QFormLayout()
+        for title,field in (("Backend",self.pinyon_backend),("Captures per phase",self.pinyon_captures),("Pixel channel tolerance",self.pinyon_pixel),("Allowed changed pixels (100 = 1%)",self.pinyon_changed)):
+            form.addRow(title,field)
+        pinyon.addLayout(form)
+        pinyon.addWidget(label("First drive into free roam, save and close Pinyon. Baseline uses native captures; optimize makes a private compiler-profile build. Large disk space and existing Pinyon build tools required.","muted"))
+        row=QHBoxLayout()
+        self.pinyon_baseline=action(row,"Run native baseline",lambda:self.run_pinyon(False))
+        self.pinyon_optimize=action(row,"Optimize compiler profile",lambda:self.run_pinyon(True))
+        pinyon.addLayout(row)
+        self.pinyon_result=QPlainTextEdit(); self.pinyon_result.setReadOnly(True); pinyon.addWidget(self.pinyon_result,1)
+        if os.name=="nt": self.detect_pinyon()
         discovery=page("Discovery","Inspect committed source and review proposed optimization opportunities.")
         self.discovery_detail=table(["Rule / type","Source / blocker","Evidence"])
         discovery.addWidget(self.discovery_detail,1)
@@ -784,6 +806,8 @@ class Studio(QMainWindow):
         self.app_start.setEnabled(not busy)
         self.car_record.setEnabled(not busy and os.name=="nt")
         self.car_compare.setEnabled(not busy and os.name=="nt")
+        self.pinyon_baseline.setEnabled(not busy and os.name=="nt")
+        self.pinyon_optimize.setEnabled(not busy and os.name=="nt")
         self.edit_button.setEnabled(bool(self.project) and not busy)
         self.open_button.setEnabled(bool(self.project) and not busy)
         self.discovery_button.setEnabled(bool(self.project) and not busy)
@@ -897,6 +921,47 @@ class Studio(QMainWindow):
             self.car_result.setPlainText("Select the launched game window if needed. Recording starts after startup delay; F12 aborts.")
             self.launch("Runtime",["--runtime-record",path,"--runtime-exe",str(exe),"--runtime-args",json.dumps(argv),"--runtime-seconds",str(self.car_seconds.value()),"--runtime-warmup",str(self.car_warmup.value()),"--runtime-startup",str(self.car_startup.value())])
         except (OSError,ValueError) as exc: self.car_result.setPlainText(str(exc))
+
+    def detect_pinyon(self):
+        from runtime.pinyon import discover
+        roots=discover(self.pinyon_root.text().strip() or None)
+        if len(roots)==1:
+            self.pinyon_root.setText(roots[0]); self.pinyon_result.setPlainText("Detected prepared Pinyon Shift 0.9.5.")
+        elif roots:
+            self.pinyon_result.setPlainText("Multiple installations detected; Browse to choose:\n"+"\n".join(roots))
+        else: self.pinyon_result.setPlainText("No prepared Pinyon 0.9.5 install found. Browse to the launcher folder or its built source folder.")
+
+    def pick_pinyon(self):
+        p=QFileDialog.getExistingDirectory(self,"Choose Pinyon installation",self.pinyon_root.text())
+        if p:
+            self.pinyon_root.setText(p)
+            self.detect_pinyon()
+
+    def run_pinyon(self,optimize):
+        if self.mode or os.name!="nt": return
+        from runtime.pinyon import prepared
+        try:
+            root=Path(self.pinyon_root.text()).resolve()
+            if not prepared(root): raise ValueError("Choose prepared Pinyon 0.9.5 with a built executable.")
+            message="Run Pinyon's trusted native render-test scripts using a private snapshot of the save. Close the game first. Native tests may update ordinary installation caches."
+            if optimize: message+="\n\nA private copy and compiler-profile rebuild can require substantial disk space. No original executable will be replaced. Continue?"
+            else: message+=" Continue?"
+            if QMessageBox.question(self,"Native Pinyon experiment",message)!=QMessageBox.StandardButton.Yes: return
+            if optimize:
+                choice=QFileDialog.getExistingDirectory(self,"Select disk/folder for private build and reports",str(self.store))
+                if not choice: return
+                folder=Path(choice)/("Catalyst-Pinyon-"+uuid.uuid4().hex[:8])
+            else: folder=self.store/"runtime"/uuid.uuid4().hex
+            if folder.resolve().is_relative_to(root): raise ValueError("Choose an output folder outside the Pinyon installation")
+            folder.mkdir(parents=True)
+            config=folder/"config.json"; report=folder/"report.json"
+            cfg={"root":str(root),"backend":self.pinyon_backend.currentText(),"optimize":optimize,
+                 "captures":self.pinyon_captures.value(),"pixel_tolerance":self.pinyon_pixel.value(),
+                 "max_changed_fraction":self.pinyon_changed.value()/10000}
+            config.write_text(json.dumps(cfg),encoding="utf-8")
+            self.pinyon_result.setPlainText("Native experiment: "+str(folder))
+            self.launch("Pinyon",["--runtime-pinyon",str(config),"--report",str(report)])
+        except (OSError,ValueError) as exc: self.pinyon_result.setPlainText(str(exc))
 
     def compare_runtime(self):
         if self.mode or os.name!="nt": return
@@ -1098,6 +1163,8 @@ class Studio(QMainWindow):
             return
         if self.mode=="Runtime":
             self.car_result.setPlainText(self.log.toPlainText())
+        if self.mode=="Pinyon":
+            self.pinyon_result.setPlainText(self.log.toPlainText())
         if self.mode=="Benchmark":
             self.refresh_benchmark_history()
             self.app_result.setPlainText(("Report: "+str(self.app_report)+"\n"+self.app_report.read_text(encoding="utf-8")) if code==0 and self.app_report.is_file() else self.log.toPlainText())

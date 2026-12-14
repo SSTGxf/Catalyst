@@ -39,7 +39,7 @@ from profiling.gpu.config import configure_gpu
 from profiling.gpu.runner import collect_gpu
 from profiling.gpu.objective import collect_objective, apply_wall_guard, objective_metric
 
-VERSION = "0.9.5-dev"
+VERSION = "0.9.6-dev"
 
 def command(value):
     if not isinstance(value, list) or not value or any(
@@ -331,6 +331,7 @@ def experiment(repo, cfg, baseline, candidate, trace_dir=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--runtime-pinyon", help="Native Pinyon 0.9.5 benchmark / compiler profile plan JSON")
     parser.add_argument("--runtime-record", help="Record a foreground Windows game to a new replay JSON")
     parser.add_argument("--runtime-replay", help="Replay a reviewed foreground game plan")
     parser.add_argument("--runtime-compare", help="Run paired replay benchmarks from a reviewed JSON configuration")
@@ -377,7 +378,7 @@ def main():
         os.environ["CATALYST_CMAKE"] = args.cmake
     if args.python:
         os.environ["CATALYST_PYTHON"] = args.python
-    runtime_modes=[args.runtime_record,args.runtime_replay,args.runtime_compare]
+    runtime_modes=[args.runtime_record,args.runtime_replay,args.runtime_compare,args.runtime_pinyon]
     if any(runtime_modes):
         if sum(x is not None for x in runtime_modes)!=1 or any((args.repo,args.config,args.mutations,args.discover,args.import_source,args.doctor,args.app_benchmark)):
             parser.error("Choose one CAR mode without other experiment modes")
@@ -385,6 +386,14 @@ def main():
             from runtime.plan import load
             from runtime.session import record,replay
             from runtime.compare import comparison
+            if args.runtime_pinyon:
+                if not args.report or Path(args.report).exists(): raise ValueError("Native Pinyon requires a new report path")
+                from runtime.pinyon import run
+                path=Path(args.report)
+                result=run(json.loads(Path(args.runtime_pinyon).read_text(encoding="utf-8")),path.parent/(path.stem+"-native"))
+                with path.open("x",encoding="utf-8") as f: json.dump(result,f,indent=2,allow_nan=False)
+                print(json.dumps(result,indent=2,allow_nan=False))
+                return 0 if result["status"] in ("baseline_only","reviewable_compiler_profile") else 1
             if args.runtime_compare:
                 if not args.report or Path(args.report).exists(): raise ValueError("CAR compare requires a new --report path")
                 path=Path(args.report)

@@ -45,10 +45,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $importReport = Get-Content exe-import-report.json -Raw | ConvertFrom-Json
           if ($importReport.generated -lt 1) { throw "Imported ZIP did not evaluate a candidate" }
+      - name: Fetch pinned PresentMon console binary
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Invoke-WebRequest -Uri "https://github.com/GameTechDev/PresentMon/releases/download/v2.6.1/PresentMon-2.6.1-x64.exe" -OutFile "PresentMon.exe"
+          $hash = (Get-FileHash PresentMon.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne "809c339627136cb618b1c702a330045614d90bed42a9a4c74f0d817d8142845a") { throw "PresentMon SHA256 mismatch" }
       - name: Build single-file Studio EXE
         shell: pwsh
         run: |
-          python -m PyInstaller --noconfirm --clean --onefile --windowed --name CatalystStudio --paths . --add-binary "dist/CatalystEngine.exe;." packaging/studio_entry.py
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name CatalystStudio --paths . --noupx --add-binary "dist/CatalystEngine.exe;." --add-binary "PresentMon.exe;." --add-data "third_party/PresentMon-LICENSE.txt;third_party" packaging/studio_entry.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify standalone GUI and bundled engine
         shell: pwsh
