@@ -15,7 +15,7 @@ import time
 from profiling.telemetry import TelemetryProfiler, hardware
 from profiling.python import PythonProfiler
 from profiling.windows import WindowsProfiler
-from profiling.base import resolve_argv
+from profiling.base import resolve_argv, python_doctor, needs_python
 from analysis.advisor import analyze
 from reporting.text_report import render
 
@@ -342,6 +342,7 @@ def main():
     parser.add_argument("--mutations", help="Opt-in JSON mutation manifest")
     parser.add_argument("--patch-dir", help="New directory for mutation results and review patches")
     parser.add_argument("--git", help="Absolute Git executable path (including portable MinGit)")
+    parser.add_argument("--python", help="Absolute target Python executable path")
     parser.add_argument("--cmake", help="Absolute CMake executable path (optional portable installation)")
     parser.add_argument("--discover", action="store_true", help="Read-only local Git project discovery")
     parser.add_argument("--plan-dir", help="New directory for reviewable discovery proposals")
@@ -357,8 +358,11 @@ def main():
         os.environ["CATALYST_GIT"] = args.git
     if args.cmake:
         os.environ["CATALYST_CMAKE"] = args.cmake
+    if args.python:
+        os.environ["CATALYST_PYTHON"] = args.python
     if args.doctor:
         result = doctor()
+        result["python"] = python_doctor()
         print(json.dumps(result,indent=2))
         return 0 if result["git"]["status"] == "ok" else 1
     if args.discover:
@@ -405,6 +409,12 @@ def main():
             raise ValueError("Report already exists; choose a new path")
         cfg = load_config(args.config)
         tools_status = doctor()
+        if needs_python(cfg):
+            tools_status["python"]=python_doctor()
+            if tools_status["python"]["status"]!="ok":
+                raise ValueError(tools_status["python"]["error"])
+            os.environ["CATALYST_PYTHON"]=tools_status["python"]["executable"]
+            print("Target Python: "+tools_status["python"]["executable"],file=sys.stderr,flush=True)
         git_status = tools_status["git"]
         if git_status["status"] != "ok":
             raise RuntimeError(git_status["error"])

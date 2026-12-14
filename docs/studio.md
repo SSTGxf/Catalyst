@@ -27,3 +27,7 @@ Discovery accepts a selected build system and an explicit benchmark argv, and ca
 ### Main branch binary distribution (current)
 
 The tested EXE, checksum and source revision are now tracked at the root of `main`, not a separate active distribution branch. Normal clone and pull operations include these files. Publication checks the artifact hash, skips stale builds if main advanced, and commits without force-pushing. The GitHub Actions token and skip-ci marker avoid recursive publication builds. Regular Git binary storage increases clone size and history growth; the legacy binary branch is archival.
+
+### v0.8.3 dependency hotfix
+
+Studio passes saved tool paths explicitly to the engine, and frozen Python discovery excludes Microsoft Store alias stubs, checks common installation directories and Windows Python registry entries. Experiments using `{python}` probe the chosen interpreter before cloning and print the resolved path. The packaged smoke test checks saved Python settings reach the worker. Baseline errors appear in Live Monitor. This hotfix does not yet add ZIP imports or bundled runtimes.

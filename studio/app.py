@@ -31,12 +31,21 @@ def engine_command(args):
         return sys.executable, ["-c", "import json; from profiling.gpu.inventory import inventory; print(json.dumps(inventory()))"]
     return sys.executable, [str(ROOT/"catalyst.py"), *args]
 
-def configure_engine(process, args):
+def configure_engine(process, args, settings=None):
+    args=list(args)
+    settings=settings or {}
+    if args not in (["--inventory"],["--telemetry"],["--version"]):
+        for key,flag in (("CATALYST_GIT","--git"),("CATALYST_CMAKE","--cmake"),("CATALYST_PYTHON","--python")):
+            if settings.get(key): args.extend([flag,settings[key]])
     program, argv = engine_command(args)
     process.setProgram(program)
     process.setArguments(argv)
     process.setWorkingDirectory(str(ROOT))
     env = QProcessEnvironment.systemEnvironment()
+    for key in ("CATALYST_GIT","CATALYST_CMAKE","CATALYST_PYTHON"):
+        if key in settings:
+            if settings[key]: env.insert(key,settings[key])
+            else: env.remove(key)
     if FROZEN:
         env.insert("PYINSTALLER_RESET_ENVIRONMENT", "1")
     process.setProcessEnvironment(env)
@@ -266,7 +275,7 @@ class Studio(QMainWindow):
         brandbox.addWidget(label("Optimization Engine for High-Performance Computing","muted"))
         top.addLayout(brandbox)
         top.addStretch()
-        top.addWidget(label("v0.8.2  •  developer preview","muted"))
+        top.addWidget(label("v0.8.3  •  dependency hotfix","muted"))
         top.setContentsMargins(12,4,12,4)
         outer.addLayout(top)
         body = QHBoxLayout()
@@ -686,7 +695,7 @@ class Studio(QMainWindow):
             (self.folder/"engine.log").write_text("",encoding="utf-8")
             self.hw["GPU"][1].hide()
             self.hw["VRAM"][0].setText("Sampling paused during benchmarks")
-        configure_engine(self.proc, args)
+        configure_engine(self.proc, args, self.settings)
         self.start.setEnabled(False)
         self.combo.setEnabled(False)
         self.status.setText("● "+mode+" running")
@@ -840,6 +849,12 @@ class Studio(QMainWindow):
             self.render_discovery()
             self.log.appendPlainText("\nReview proposals in: "+str(self.active_plan))
         stopped=self.mode=="Optimization" and self.folder and (self.folder/"stop.request").exists()
+        if code!=0 and self.mode=="Optimization" and self.folder:
+            failure=read_json(self.folder/"patches"/"baseline-failure.json",{}) or {}
+            detail=failure.get("failure",{}).get("error")
+            if detail:
+                self.log.appendPlainText("\nBaseline failure: "+str(detail))
+                with (self.folder/"engine.log").open("a",encoding="utf-8") as log: log.write("\nBaseline failure: "+str(detail))
         self.status.setText("● Stopped safely — review report" if stopped and code==0 else ("● Engine ready" if code==0 else f"● Run failed (exit {code}) — see log"))
         self.refresh_page_context()
         self.start.setEnabled(True)
@@ -965,6 +980,20 @@ def main():
             version=bytes(process.readAllStandardOutput()).decode("utf-8").strip()
             if process.exitCode()!=0 or not version.startswith("0."):
                 raise RuntimeError("Bundled engine version check failed: "+version)
+            target=os.environ.get("CATALYST_SMOKE_PYTHON")
+            if target:
+                # Exercise the exact saved-setting -> GUI -> frozen worker route.
+                window.setting_fields["CATALYST_PYTHON"].setText(target)
+                window.save_settings()
+                assert window.settings.get("CATALYST_PYTHON")==target
+                configure_engine(process,["--doctor"],window.settings)
+                process.start()
+                if not process.waitForStarted(30000) or not process.waitForFinished(60000):
+                    process.kill(); process.waitForFinished(5000)
+                    raise RuntimeError("Bundled toolchain check failed to finish")
+                info=json.loads(bytes(process.readAllStandardOutput()).decode("utf-8"))
+                assert info["python"]["status"]=="ok",info
+                assert Path(info["python"]["executable"]).resolve()==Path(target).resolve(),info
             window.close()
             Path(sys.argv[2]).write_text(version,encoding="utf-8")
             return 0

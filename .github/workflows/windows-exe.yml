@@ -42,6 +42,7 @@ jobs:
       - name: Verify standalone GUI and bundled engine
         shell: pwsh
         run: |
+          $env:CATALYST_SMOKE_PYTHON = (Get-Command python).Source
           $marker = Join-Path $PWD "studio-smoke-result.txt"
           $p = Start-Process -FilePath ".\dist\CatalystStudio.exe" -ArgumentList "--smoke-test", ('"' + $marker + '"') -PassThru -Wait
           if ($p.ExitCode -ne 0 -or !(Test-Path $marker)) { throw "Standalone GUI smoke test failed" }
