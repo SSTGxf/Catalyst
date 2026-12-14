@@ -19,7 +19,7 @@ def read_json(path):
         raise ValueError("Missing or oversized recovery file: "+str(path))
     return json.loads(path.read_text(encoding="utf-8"))
 
-def load_recovery(directory,expected,anchor):
+def load_recovery(directory,expected,anchor,device=None):
     directory=Path(directory).resolve()
     plan=read_json(directory/"plan.json")
     if plan.get("recovery_fingerprint")!=expected:
@@ -27,6 +27,8 @@ def load_recovery(directory,expected,anchor):
     state=read_json(directory/"recovery-state.json")
     if state.get("fingerprint")!=expected:
         raise ValueError("Recovery state fingerprint mismatch")
+    if state.get("device")!=device:
+        raise ValueError("Recovery GPU identity changed")
     old=state.get("baseline_anchor")
     if type(old) not in (int,float) or not math.isfinite(old) or old<=0 or abs(anchor/old-1)>.10:
         raise ValueError("Recovery baseline drift exceeds 10%; start a fresh search")
