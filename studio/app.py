@@ -1,12 +1,13 @@
 """Catalyst Studio: Qt dashboard and local experiment launcher."""
 import json
+import os
 import sys
 import uuid
 from datetime import datetime
 from pathlib import Path
 
 import psutil
-from PySide6.QtCore import Qt, QProcess, QTimer, QStandardPaths, QPointF
+from PySide6.QtCore import Qt, QProcess, QTimer, QStandardPaths, QPointF, QProcessEnvironment
 from PySide6.QtGui import QColor, QPainter, QPen, QFont, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QFrame, QLabel, QPushButton, QVBoxLayout,
@@ -16,7 +17,26 @@ from PySide6.QtWidgets import (
 )
 from .model import read_json, load_run, patch_text
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
+FROZEN = getattr(sys, "frozen", False)
+
+def engine_command(args):
+    if FROZEN:
+        return str(ROOT / "CatalystEngine.exe"), list(args)
+    if args == ["--inventory"]:
+        return sys.executable, ["-c", "import json; from profiling.gpu.inventory import inventory; print(json.dumps(inventory()))"]
+    return sys.executable, [str(ROOT/"catalyst.py"), *args]
+
+def configure_engine(process, args):
+    program, argv = engine_command(args)
+    process.setProgram(program)
+    process.setArguments(argv)
+    process.setWorkingDirectory(str(ROOT))
+    if FROZEN:
+        env = QProcessEnvironment.systemEnvironment()
+        env.insert("PYINSTALLER_RESET_ENVIRONMENT", "1")
+        process.setProcessEnvironment(env)
+
 ORANGE = "#ff6b22"
 GREEN = "#37ef72"
 MUTED = "#a1a1aa"
@@ -334,9 +354,7 @@ class Studio(QMainWindow):
         self.timer.timeout.connect(self.refresh)
         self.timer.start(1500)
         self.refresh()
-        self.inventory.setProgram(sys.executable)
-        self.inventory.setArguments(["-c","import json; from profiling.gpu.inventory import inventory; print(json.dumps(inventory()))"])
-        self.inventory.setWorkingDirectory(str(ROOT))
+        configure_engine(self.inventory, ["--inventory"])
         self.inventory.start()
 
     def inventory_done(self,*args):
@@ -455,9 +473,7 @@ class Studio(QMainWindow):
     def launch(self,mode,args):
         self.mode=mode
         self.log.clear()
-        self.proc.setProgram(sys.executable)
-        self.proc.setArguments([str(ROOT/"catalyst.py"),*args])
-        self.proc.setWorkingDirectory(str(ROOT))
+        configure_engine(self.proc, args)
         self.start.setEnabled(False)
         self.combo.setEnabled(False)
         self.status.setText("● "+mode+" running")
@@ -580,11 +596,34 @@ class Studio(QMainWindow):
             event.accept()
 
 def main():
-    app=QApplication(sys.argv)
+    smoke = len(sys.argv) == 3 and sys.argv[1] == "--smoke-test"
+    if smoke:
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    app=QApplication([sys.argv[0]] if smoke else sys.argv)
     app.setApplicationName("Catalyst Studio")
     app.setOrganizationName("Catalyst")
     app.setStyle("Fusion")
     app.setStyleSheet(STYLE)
+    if smoke:
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            window=Studio(td)
+            window.show()
+            app.processEvents()
+            assert window.grab().width() > 0
+            process=QProcess()
+            configure_engine(process, ["--version"])
+            process.start()
+            if not process.waitForStarted(30000) or not process.waitForFinished(60000):
+                process.kill()
+                process.waitForFinished(5000)
+                raise RuntimeError("Bundled engine failed to start or finish")
+            version=bytes(process.readAllStandardOutput()).decode("utf-8").strip()
+            if process.exitCode()!=0 or not version.startswith("0."):
+                raise RuntimeError("Bundled engine version check failed: "+version)
+            window.close()
+            Path(sys.argv[2]).write_text(version,encoding="utf-8")
+            return 0
     window=Studio()
     window.show()
     return app.exec()

@@ -4,14 +4,14 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
-from .base import resolve_argv
+from .base import resolve_argv, python_executable
 
 class PythonProfiler:
     name = "cProfile"
 
     def collect(self, argv, cwd, timeout):
         argv = resolve_argv(argv, cwd)
-        if Path(argv[0]).resolve() != Path(sys.executable).resolve():
+        if Path(argv[0]).resolve() != Path(python_executable()).resolve():
             raise ValueError("cProfile requires {python} and a script or -m module")
         args = argv[1:]
         if not args or (args[0].startswith("-") and args[0] != "-m") or (args[0] == "-m" and len(args) < 2):
@@ -19,7 +19,7 @@ class PythonProfiler:
         with tempfile.TemporaryDirectory(prefix="catalyst-profile-") as tmp:
             path = Path(tmp) / "profile.pstats"
             with tempfile.TemporaryFile() as out:
-                result = subprocess.run([sys.executable, "-m", "cProfile", "-o", str(path), *args],
+                result = subprocess.run([python_executable(), "-m", "cProfile", "-o", str(path), *args],
                                         cwd=cwd, stdin=subprocess.DEVNULL, stdout=out,
                                         stderr=subprocess.STDOUT, timeout=timeout)
                 if result.returncode:

@@ -13,3 +13,7 @@ wall-probe.json
 dx-build/
 
 .studio-venv/
+
+/dist/
+/build/
+*.spec

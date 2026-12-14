@@ -6,7 +6,7 @@ Catalyst v0.6.9 builds on isolated Git revision benchmarking with optional proce
 
 ## Catalyst Studio (v0.8.0 developer preview)
 
-Launch the graphite/orange desktop dashboard on Windows with `./launch-studio.ps1` or run `python -m studio.app` after installing `requirements-studio.txt` and engine dependencies. See [Studio usage and limitations](docs/studio.md).
+The Windows x64 standalone `CatalystStudio.exe` is built and smoke-tested by the **Catalyst Studio Windows EXE** Actions workflow. Download the successful run's `CatalystStudio-Windows-x64` artifact, extract the ZIP and double-click the EXE; no Python installation is needed for Studio itself. Source developers can still use `./launch-studio.ps1`. See [Studio usage and limitations](docs/studio.md).
 
 ## Quick start
 

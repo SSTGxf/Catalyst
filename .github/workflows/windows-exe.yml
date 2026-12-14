@@ -1,0 +1,57 @@
+name: Catalyst Studio Windows EXE
+on:
+  push:
+    branches: [v0.8.0-studio, main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - run: python -m pip install -r requirements-studio.txt -r requirements-profile.txt -r requirements-validation.txt "pyinstaller>=6.11,<7"
+      - name: Build bundled engine
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --clean --onefile --console --name CatalystEngine --paths . --add-data "validation/memory/alloc_worker.py;validation/memory" packaging/engine_entry.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Exercise frozen engine
+        shell: pwsh
+        run: |
+          $env:CATALYST_PYTHON = (Get-Command python).Source
+          & .\dist\CatalystEngine.exe --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .\dist\CatalystEngine.exe --repo . --discover --config examples/composition-benchmark.json --plan-dir exe-discovery
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .\dist\CatalystEngine.exe --repo . --config examples/mutation-benchmark.json --mutations examples/mutations.json --patch-dir exe-patches --report exe-report.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $report = Get-Content exe-report.json -Raw | ConvertFrom-Json
+          if ($report.generated -lt 1) { throw "Frozen engine did not evaluate a candidate" }
+      - name: Build single-file Studio EXE
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name CatalystStudio --paths . --add-binary "dist/CatalystEngine.exe;." packaging/studio_entry.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify standalone GUI and bundled engine
+        shell: pwsh
+        run: |
+          $marker = Join-Path $PWD "studio-smoke-result.txt"
+          $p = Start-Process -FilePath ".\dist\CatalystStudio.exe" -ArgumentList "--smoke-test", ('"' + $marker + '"') -PassThru -Wait
+          if ($p.ExitCode -ne 0 -or !(Test-Path $marker)) { throw "Standalone GUI smoke test failed" }
+          Get-Content $marker
+          Get-FileHash .\dist\CatalystStudio.exe -Algorithm SHA256 | Format-List | Out-File -Encoding ascii .\dist\SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CatalystStudio-Windows-x64
+          path: |
+            dist/CatalystStudio.exe
+            dist/SHA256.txt
+          if-no-files-found: error
+          retention-days: 30
