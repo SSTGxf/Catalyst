@@ -74,8 +74,8 @@ QProgressBar { background:#303137; border:0; border-radius:3px; text-align:right
 QProgressBar::chunk { background:#31cd61; border-radius:3px; }
 QScrollArea { border:0; }
 """
-NAV_ITEMS = ("Dashboard","Projects","Benchmarks","Discovery","Optimizer","Live Monitor","Validation","Patch Review","Experiment Log","Hardware","Settings")
-NAV_ICONS = ("⌂","▱","◷","⌕","⚒","⌁","✓","〈/〉","▤","▣","⚙")
+NAV_ITEMS = ("Dashboard","Projects","Benchmarks","Runtime","Discovery","Optimizer","Live Monitor","Validation","Patch Review","Experiment Log","Hardware","Settings")
+NAV_ICONS = ("⌂","▱","◷","▶","⌕","⚒","⌁","✓","〈/〉","▤","▣","⚙")
 
 def catalyst_icon():
     pix = QPixmap(64,64)
@@ -293,7 +293,7 @@ class Studio(QMainWindow):
         brandbox.addWidget(label("Optimization Engine for High-Performance Computing","muted"))
         top.addLayout(brandbox)
         top.addStretch()
-        top.addWidget(label("v0.9.4  •  visual parity & benchmarking","muted"))
+        top.addWidget(label("v0.9.5  •  autonomous runtime","muted"))
         top.setContentsMargins(12,4,12,4)
         outer.addLayout(top)
         body = QHBoxLayout()
@@ -638,6 +638,27 @@ class Studio(QMainWindow):
         benches.addWidget(self.app_history,1)
         h=QHBoxLayout(); action(h,"Refresh history",self.refresh_benchmark_history); action(h,"Export history CSV",self.export_benchmark_history); benches.addLayout(h)
         self.refresh_benchmark_history()
+        runtime=page("Runtime","Record a finite foreground Windows game workload, then replay and compare builds.")
+        self.car_base=QLineEdit(); self.car_candidate=QLineEdit(); self.car_pm=QLineEdit(); self.car_plan=QLineEdit()
+        for field,title in ((self.car_base,"Original game EXE"),(self.car_candidate,"Optional modified game EXE"),(self.car_pm,"PresentMon EXE"),(self.car_plan,"Replay JSON (existing for comparison)")):
+            runtime.addWidget(label(title))
+            row=QHBoxLayout(); row.addWidget(field,1)
+            action(row,"Browse",lambda checked=False,f=field:f.setText(QFileDialog.getOpenFileName(self,"Select file")[0] or f.text()))
+            runtime.addLayout(row)
+        self.car_args=QLineEdit("[]"); runtime.addWidget(label("Game arguments (JSON array)")); runtime.addWidget(self.car_args)
+        self.car_seconds=QSpinBox(); self.car_seconds.setRange(5,180); self.car_seconds.setValue(30)
+        self.car_warmup=QSpinBox(); self.car_warmup.setRange(0,177); self.car_warmup.setValue(10)
+        self.car_startup=QSpinBox(); self.car_startup.setRange(1,60); self.car_startup.setValue(5)
+        self.car_captures=QSpinBox(); self.car_captures.setRange(3,9); self.car_captures.setValue(5)
+        form=QFormLayout()
+        for field,title in ((self.car_seconds,"Total replay seconds"),(self.car_warmup,"Navigation / warmup seconds"),(self.car_startup,"Startup delay seconds"),(self.car_captures,"Timing captures per version")): form.addRow(title,field)
+        runtime.addLayout(form)
+        runtime.addWidget(label("Windowed mode, same initial state and resolution. F12 aborts. Do not switch windows during replay.","muted"))
+        row=QHBoxLayout()
+        self.car_record=action(row,"Record new replay",self.record_runtime)
+        self.car_compare=action(row,"Run baseline / comparison",self.compare_runtime)
+        runtime.addLayout(row)
+        self.car_result=QPlainTextEdit(); self.car_result.setReadOnly(True); runtime.addWidget(self.car_result,1)
         discovery=page("Discovery","Inspect committed source and review proposed optimization opportunities.")
         self.discovery_detail=table(["Rule / type","Source / blocker","Evidence"])
         discovery.addWidget(self.discovery_detail,1)
@@ -757,6 +778,8 @@ class Studio(QMainWindow):
     def refresh_page_state(self):
         busy=bool(self.mode) or self.proc.state()!=QProcess.ProcessState.NotRunning
         self.app_start.setEnabled(not busy)
+        self.car_record.setEnabled(not busy and os.name=="nt")
+        self.car_compare.setEnabled(not busy and os.name=="nt")
         self.edit_button.setEnabled(bool(self.project) and not busy)
         self.open_button.setEnabled(bool(self.project) and not busy)
         self.discovery_button.setEnabled(bool(self.project) and not busy)
@@ -850,6 +873,41 @@ class Studio(QMainWindow):
         if path:
             try: export_csv(self.store/"benchmarks",path)
             except OSError as exc: self.app_result.setPlainText(str(exc))
+
+    def runtime_consent(self):
+        return QMessageBox.question(self,"Interactive Windows replay","Catalyst will launch the selected trusted game, record or inject limited game controls only while its window is foreground, and close the launched process. Use an offline test copy and disposable save/profile. Keep the desktop unlocked, do not touch controls during playback, and press F12 to abort. Continue?")==QMessageBox.StandardButton.Yes
+
+    def record_runtime(self):
+        if self.mode or os.name!="nt": return
+        try:
+            exe=Path(self.car_base.text())
+            if not exe.is_absolute() or not exe.is_file(): raise ValueError("Select the actual game EXE")
+            argv=json.loads(self.car_args.text())
+            if not isinstance(argv,list) or any(not isinstance(x,str) for x in argv): raise ValueError("Arguments must be a JSON string array")
+            if self.car_warmup.value()>self.car_seconds.value()-3: raise ValueError("Leave at least three seconds after warmup")
+            if not self.runtime_consent(): return
+            path=QFileDialog.getSaveFileName(self,"Save new replay","game-replay.json","JSON (*.json)")[0]
+            if not path: return
+            if Path(path).exists(): raise ValueError("Choose a new replay filename")
+            self.car_plan.setText(path)
+            self.car_result.setPlainText("Select the launched game window if needed. Recording starts after startup delay; F12 aborts.")
+            self.launch("Runtime",["--runtime-record",path,"--runtime-exe",str(exe),"--runtime-args",json.dumps(argv),"--runtime-seconds",str(self.car_seconds.value()),"--runtime-warmup",str(self.car_warmup.value()),"--runtime-startup",str(self.car_startup.value())])
+        except (OSError,ValueError) as exc: self.car_result.setPlainText(str(exc))
+
+    def compare_runtime(self):
+        if self.mode or os.name!="nt": return
+        try:
+            cfg={"baseline":self.car_base.text(),"plan":self.car_plan.text(),"presentmon":self.car_pm.text(),"args":json.loads(self.car_args.text()),"captures":self.car_captures.value()}
+            if self.car_candidate.text().strip(): cfg["candidate"]=self.car_candidate.text()
+            for key in ("baseline","plan","presentmon","candidate"):
+                if key in cfg and (not Path(cfg[key]).is_absolute() or not Path(cfg[key]).is_file()): raise ValueError("Select a valid "+key+" file")
+            if not self.runtime_consent(): return
+            folder=self.store/"runtime"/uuid.uuid4().hex; folder.mkdir(parents=True)
+            config=folder/"config.json"; report=folder/"report.json"
+            config.write_text(json.dumps(cfg),encoding="utf-8")
+            self.car_result.setPlainText("Running baseline repeatability and gameplay captures. F12 aborts. Report: "+str(report))
+            self.launch("Runtime",["--runtime-compare",str(config),"--report",str(report)])
+        except (OSError,ValueError) as exc: self.car_result.setPlainText(str(exc))
 
     def benchmark_application(self):
         if self.mode or self.proc.state()!=QProcess.ProcessState.NotRunning: return
@@ -1034,6 +1092,8 @@ class Studio(QMainWindow):
             self.refresh_page_context()
             self.refresh()
             return
+        if self.mode=="Runtime":
+            self.car_result.setPlainText(self.log.toPlainText())
         if self.mode=="Benchmark":
             self.refresh_benchmark_history()
             self.app_result.setPlainText(("Report: "+str(self.app_report)+"\n"+self.app_report.read_text(encoding="utf-8")) if code==0 and self.app_report.is_file() else self.log.toPlainText())

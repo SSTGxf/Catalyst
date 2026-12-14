@@ -1,0 +1,96 @@
+{
+  "build": [
+    [
+      "cmake",
+      "-S",
+      ".",
+      "-B",
+      "build"
+    ],
+    [
+      "cmake",
+      "--build",
+      "build",
+      "--config",
+      "Release"
+    ]
+  ],
+  "test": [
+    [
+      "ctest",
+      "--test-dir",
+      "build",
+      "-C",
+      "Release",
+      "--output-on-failure",
+      "--no-tests=error"
+    ]
+  ],
+  "benchmark": [
+    "{python}",
+    "C:/REPLACE/Catalyst/catalyst.py",
+    "--runtime-replay",
+    "C:/REPLACE/replay.json",
+    "--runtime-exe",
+    "build/Release/REPLACE.exe"
+  ],
+  "samples": 5,
+  "warmups": 0,
+  "timeout_seconds": 300,
+  "min_improvement_percent": 5,
+  "validation": [
+    {
+      "name": "car_visual",
+      "kind": "image_sequence",
+      "command": [
+        "{python}",
+        "C:/REPLACE/Catalyst/catalyst.py",
+        "--runtime-replay",
+        "C:/REPLACE/replay.json",
+        "--runtime-exe",
+        "build/Release/REPLACE.exe",
+        "--runtime-frames",
+        "{validation_dir}/frames"
+      ],
+      "output": "frames",
+      "frames": [
+        "frame_001.png",
+        "frame_002.png",
+        "frame_003.png"
+      ],
+      "pixel_tolerance": 0,
+      "max_changed_fraction": 0
+    }
+  ],
+  "profiling": {
+    "gpu": {
+      "required": true,
+      "frames": {
+        "command": [
+          "{python}",
+          "C:/REPLACE/Catalyst/catalyst.py",
+          "--runtime-replay",
+          "C:/REPLACE/replay.json",
+          "--runtime-exe",
+          "build/Release/REPLACE.exe",
+          "--runtime-presentmon",
+          "C:/REPLACE/PresentMon.exe",
+          "--runtime-csv",
+          "{frame_csv}"
+        ],
+        "expected_process": "REPLACE.exe",
+        "metric": "p99_frame_ms",
+        "capture_seconds": 20,
+        "min_frames": 30
+      },
+      "objective": {
+        "captures": 5,
+        "min_improvement_percent": 5,
+        "max_regression_percent": 5,
+        "max_relative_mad": 0.05,
+        "min_win_fraction": 0.8,
+        "max_wall_regression_percent": 20
+      }
+    }
+  }
+}

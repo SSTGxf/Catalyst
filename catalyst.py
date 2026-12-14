@@ -39,7 +39,7 @@ from profiling.gpu.config import configure_gpu
 from profiling.gpu.runner import collect_gpu
 from profiling.gpu.objective import collect_objective, apply_wall_guard, objective_metric
 
-VERSION = "0.9.4-dev"
+VERSION = "0.9.5-dev"
 
 def command(value):
     if not isinstance(value, list) or not value or any(
@@ -331,6 +331,17 @@ def experiment(repo, cfg, baseline, candidate, trace_dir=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--runtime-record", help="Record a foreground Windows game to a new replay JSON")
+    parser.add_argument("--runtime-replay", help="Replay a reviewed foreground game plan")
+    parser.add_argument("--runtime-compare", help="Run paired replay benchmarks from a reviewed JSON configuration")
+    parser.add_argument("--runtime-exe", help="Actual game executable, not a launcher")
+    parser.add_argument("--runtime-args", default="[]", help="Game argv JSON array")
+    parser.add_argument("--runtime-seconds", type=int, default=30)
+    parser.add_argument("--runtime-warmup", type=int, default=10)
+    parser.add_argument("--runtime-startup", type=int, default=5)
+    parser.add_argument("--runtime-presentmon")
+    parser.add_argument("--runtime-csv")
+    parser.add_argument("--runtime-frames", help="New screenshot output directory")
     parser.add_argument("--app-benchmark", help="Trusted application benchmark JSON (no Git required)")
     parser.add_argument("--version", action="version", version=VERSION)
     parser.add_argument("--import-source", help="Trusted local folder, ZIP, file or GitHub root URL")
@@ -366,6 +377,33 @@ def main():
         os.environ["CATALYST_CMAKE"] = args.cmake
     if args.python:
         os.environ["CATALYST_PYTHON"] = args.python
+    runtime_modes=[args.runtime_record,args.runtime_replay,args.runtime_compare]
+    if any(runtime_modes):
+        if sum(x is not None for x in runtime_modes)!=1 or any((args.repo,args.config,args.mutations,args.discover,args.import_source,args.doctor,args.app_benchmark)):
+            parser.error("Choose one CAR mode without other experiment modes")
+        try:
+            from runtime.plan import load
+            from runtime.session import record,replay
+            from runtime.compare import comparison
+            if args.runtime_compare:
+                if not args.report or Path(args.report).exists(): raise ValueError("CAR compare requires a new --report path")
+                path=Path(args.report)
+                result=comparison(json.loads(Path(args.runtime_compare).read_text(encoding="utf-8")),path.parent/(path.stem+"-captures"))
+                with path.open("x",encoding="utf-8") as f: json.dump(result,f,indent=2,allow_nan=False)
+                print(json.dumps(result,indent=2,allow_nan=False))
+                return 0 if result["status"]=="measured" else 1
+            if not args.runtime_exe: raise ValueError("CAR requires --runtime-exe")
+            argv=json.loads(args.runtime_args)
+            if args.runtime_record:
+                plan=record(args.runtime_exe,argv,args.runtime_record,args.runtime_seconds,args.runtime_warmup,args.runtime_startup)
+                print("Recorded "+str(len(plan["events"]))+" game input events to "+args.runtime_record)
+            else:
+                result=replay(args.runtime_exe,argv,load(args.runtime_replay),presentmon=args.runtime_presentmon,csv=args.runtime_csv,frames=args.runtime_frames)
+                print(json.dumps(result))
+            return 0
+        except (OSError,ValueError,RuntimeError,KeyError,TypeError,subprocess.SubprocessError) as exc:
+            print("CAR failed: "+str(exc),file=sys.stderr)
+            return 1
     if args.app_benchmark:
         if not args.report or any((args.repo,args.config,args.mutations,args.discover,args.import_source,args.doctor,args.candidate,args.patch_dir,args.resume_from,args.text)):
             parser.error("--app-benchmark requires --report and excludes Git experiment options")

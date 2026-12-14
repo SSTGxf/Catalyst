@@ -25,6 +25,8 @@ class Desktop:
             ("PostMessageW",[W.HWND,W.UINT,W.WPARAM,W.LPARAM],W.BOOL),
             ("GetSystemMetrics",[C.c_int],C.c_int)):
             f=getattr(self.u,name); f.argtypes=args; f.restype=result
+        self.callback_type=C.WINFUNCTYPE(W.BOOL,W.HWND,W.LPARAM)
+        self.u.EnumWindows.argtypes=[self.callback_type,W.LPARAM]; self.u.EnumWindows.restype=W.BOOL
         self.hwnd=None
         self.injected=set()
 
@@ -41,6 +43,7 @@ class Desktop:
 
     def acquire(self,proc,timeout=40):
         deadline=time.monotonic()+timeout
+        next_focus=0
         while time.monotonic()<deadline:
             self.emergency()
             if proc.poll() is not None: raise RuntimeError("Target exited before window acquisition")
@@ -48,7 +51,21 @@ class Desktop:
             if hwnd and self.owner(hwnd)==self.pid and self.u.IsWindowVisible(hwnd) and not self.u.IsIconic(hwnd):
                 self.hwnd=hwnd
                 return
-            # Windows may refuse focus; user can select the launched window.
+            if time.monotonic()>=next_focus:
+                candidates=[]
+                @self.callback_type
+                def collect(window,param):
+                    if self.owner(window)==self.pid and self.u.IsWindowVisible(window) and not self.u.IsIconic(window):
+                        rect=W.RECT()
+                        if self.u.GetClientRect(window,C.byref(rect)):
+                            area=(rect.right-rect.left)*(rect.bottom-rect.top)
+                            if area>=4096: candidates.append((area,window))
+                    return True
+                self.u.EnumWindows(collect,0)
+                if candidates:
+                    self.u.SetForegroundWindow(max(candidates)[1])
+                next_focus=time.monotonic()+1
+            # Windows can deny focus. Never inject input into a different process.
             time.sleep(.05)
         raise RuntimeError("Target did not become foreground; select the launched game window")
 
