@@ -235,6 +235,8 @@ def discover(repo,baseline="HEAD",benchmark=None,build_system=None,compiler_cach
         if not blockers and chosen:
             config={"build":builds[chosen],"test":[tests[chosen]["command"]],"benchmark":benchmark,
                     "samples":5,"warmups":1,"timeout_seconds":300,"min_improvement_percent":5}
+    if compiler_cache and chosen=="cmake" and not (shutil.which("ccache") or shutil.which("sccache")):
+        blockers.append("Requested compiler cache not installed; no launcher added")
     gpu=bool(config and config.get("profiling",{}).get("gpu",{}).get("objective"))
     approved=[m for m in marked if gpu or not m["rule"].startswith(("glsl_define_","hlsl_define_"))]
     # Never let a file-level rule allowlist implicitly enable unrelated markers.
@@ -251,7 +253,7 @@ def discover(repo,baseline="HEAD",benchmark=None,build_system=None,compiler_cach
                   "max_relative_mad":.1,"min_win_fraction":.8,"progressive_depth":True}
         if profile:
             from .hotspots import map_hotspots
-            manifest["site_priorities"]=map_hotspots(profile,sha,[m for m in approved if m["path"] in files])
+            manifest["site_priorities"]=map_hotspots(profile,sha,[m for m in approved if m["path"] in files],scanned)
     if not approved:
         blockers.append("No eligible marked mutation sites; review static suggestions and add explicit opt-in markers")
     return {"schema_version":1,"baseline":sha,"source":"committed_git_tree","review_required":True,
