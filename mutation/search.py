@@ -380,3 +380,5 @@ def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=N
                             "Wall-clock heuristics and repeat trials are not statistical proof.",
                             "No candidate is merged or pushed; patches require manual review.",
                             "Sign-test tails are descriptive and uncorrected for repeated candidate selection."]}
+    (output/"summary.txt").write_text(render_search(result)+"\n",encoding="utf-8")
+    return result
