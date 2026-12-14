@@ -18,3 +18,6 @@ Use a committed CMakeLists.txt containing:
 set(CATALYST_PGO OFF)
 ```
 The reviewed experiment descriptor adds pgo: {switch_file: "CMakeLists.txt", generate: [argv...], train: [argv...], use: [argv...]}. Each phase is a nonempty array of argv arrays. The normal build commands run when the switch is OFF; the generate, representative training and use/rebuild commands run in the same isolated checkout when ON. The operator must supply compiler-specific flags, profile storage and a valid representative training workload. The cmake_pgo rule changes only the reviewed switch; the exported patch and project recipe must both be retained. A failed phase rejects the candidate; normal correctness tests and independent measurement still run. No automatic compiler-flag inference or proof of profile effectiveness.
+
+## Conservative compiler cache
+Discovery may propose installed ccache using reviewed CMake C/C++ launcher arguments. The build_cache object uses kind=ccache, absolute launcher and mode=strict. Catalyst supplies a private config with compiler-content verification and no direct-mode/sloppiness shortcuts, and bypasses ccache for confirmation, parent comparisons and finalists. Stage wall times are recorded. This does not prove cached compiler correctness or a session speedup; measure on real workloads. Two-pass PGO and this cache mode are separately qualified.

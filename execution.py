@@ -3,10 +3,10 @@ import os
 import signal
 import subprocess
 
-def run_contained(argv, *, cwd=None, timeout=None, stdin=None, stdout=None, stderr=None):
+def run_contained(argv, *, cwd=None, timeout=None, stdin=None, stdout=None, stderr=None, env=None):
     # A POSIX process group includes descendants unless they deliberately detach.
     # Windows uses a kill-on-close job when available. Nested job policy may prevent assignment.
-    p=subprocess.Popen(argv,cwd=cwd,stdin=stdin,stdout=stdout,stderr=stderr,
+    p=subprocess.Popen(argv,cwd=cwd,stdin=stdin,stdout=stdout,stderr=stderr,env=env,
                        shell=False,start_new_session=(os.name=="posix"))
     job=None
     if os.name=="nt":

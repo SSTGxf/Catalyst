@@ -959,7 +959,7 @@ class Studio(QMainWindow):
         self.benchmark_input=QLineEdit()
         self.benchmark_input.setPlaceholderText('Optional benchmark argument array: ["./benchmark","--iterations","100"]')
         discovery.addWidget(self.benchmark_input)
-        self.compiler_cache=QCheckBox("Use installed ccache / sccache with CMake (review generated plan)")
+        self.compiler_cache=QCheckBox("Use verified ccache for initial CMake builds (confirmation bypasses cache)")
         discovery.addWidget(self.compiler_cache)
         findings.addWidget(label("Dependencies and toolchain","section"))
         self.dependencies_view=QPlainTextEdit(); self.dependencies_view.setReadOnly(True)
@@ -1039,6 +1039,7 @@ class Studio(QMainWindow):
         action(history,"Open previous run",self.open_run)
         action(history,"Export completed JSON report",self.export_report)
         self.compare_reports_button=action(history,"Compare two saved baseline reports",self.compare_saved_reports)
+        self.portability_button=action(history,"Compare matching verified candidates",lambda:self.compare_saved_reports(portability=True))
         action(history,"Open run folder",self.open_folder)
         hardware=page("Hardware","Live CPU and RAM readings; adapter inventory where available.")
         hardware.addWidget(label("Measured utilization and adapter inventory","section"))
@@ -1156,6 +1157,7 @@ class Studio(QMainWindow):
         self.release_button.setEnabled(not busy and not self.queue_running)
         self.artifact_button.setEnabled(bool(self.run_data.get("completed") and self.run_data.get("best")) and not busy and not self.queue_running)
         self.compare_reports_button.setEnabled(not busy and not self.queue_running)
+        self.portability_button.setEnabled(not busy and not self.queue_running)
         self.discovery_button.setEnabled(bool(self.project) and not busy and not self.queue_running)
         self.optimizer_button.setEnabled(bool(self.project) and not busy and not self.queue_running)
         self.review_button.setEnabled(bool(self.project) and not busy and not self.queue_running)
@@ -1590,7 +1592,7 @@ class Studio(QMainWindow):
         self.navigate("Live Monitor")
         self.launch("Artifact",["--export-build",str(self.folder),item["id"],artifact.strip(),dest,"--report",str(root/"report.json")])
 
-    def compare_saved_reports(self):
+    def compare_saved_reports(self,portability=False):
         if self.mode or self.queue_running: return
         original=QFileDialog.getOpenFileName(self,"Select earlier validated baseline or optimization report",str(self.store),"JSON (*.json)")[0]
         if not original: return
@@ -1599,7 +1601,9 @@ class Studio(QMainWindow):
         if QMessageBox.question(self,"Historical evidence comparison","Confirm both reports are from the same project and equivalent workload. Different hardware is descriptive, not a revision regression.")!=QMessageBox.StandardButton.Yes: return
         folder=self.store/"comparisons"/uuid.uuid4().hex; folder.mkdir(parents=True)
         self.navigate("Live Monitor")
-        self.launch("Comparison",["--compare-reports",original,new,"--report",str(folder/"report.json")])
+        args=["--compare-reports",original,new,"--report",str(folder/"report.json")]
+        if portability: args.append("--compare-candidates")
+        self.launch("Comparison",args)
 
     def export_report(self):
         if not self.folder or not (self.folder/"report.json").is_file(): return

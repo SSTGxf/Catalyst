@@ -38,3 +38,34 @@ def compare(a,b,threshold=5,noise_limit=.05):
             "limitations":["Historical evidence is descriptive. Identical reported host fields do not establish identical environment or workload inputs.",
                            "Do not compare different hardware as a revision regression. Reconfirm under a matched controlled workload."]}
     return result
+
+def compare_candidates(a,b):
+    """Compare independently confirmed evidence for the exact same source change."""
+    if any(r.get("mode")!="mutation_search" for r in (a,b)): raise ValueError("Select two completed mutation search reports")
+    if a.get("baseline")!=b.get("baseline") or a.get("objective")!=b.get("objective"): raise ValueError("Require identical pinned baseline and measurement objective")
+    def approved(report):
+        return {r["patch_sha256"]:r for r in report.get("candidates",[]) if r.get("decision")=="review_required" and r.get("patch_sha256") and
+                all(r.get(p,{}).get("decision")=="promising" for p in ("initial","confirmation"))}
+    left,right=approved(a),approved(b)
+    matched=[]
+    for key in sorted(left.keys() & right.keys()):
+        x,y=left[key],right[key]
+        xa,ya=x["confirmation_measurements"],y["confirmation_measurements"]
+        if xa.get("configured_tests_passed") is not True or ya.get("configured_tests_passed") is not True: continue
+        if xa.get("revisions",{}).get("candidate",{}).get("tree")!=ya.get("revisions",{}).get("candidate",{}).get("tree"): continue
+        if not xa.get("revisions",{}).get("candidate",{}).get("tree"): continue
+        ca,cb=xa.get("configuration",{}),ya.get("configuration",{})
+        # Adapter identity may differ; reviewed commands, validation and workload must match.
+        keys=("build","test","benchmark","validation","memory_checks","stress_checks","regression_checks","acceptance","pgo")
+        if any(ca.get(k)!=cb.get(k) for k in keys): continue
+        if a.get("manifest",{}).get("objectives")!=b.get("manifest",{}).get("objectives"): continue
+        gains=[min(r[p]["time_reduction_percent"] for p in ("initial","confirmation")) for r in (x,y)]
+        if not all(type(v) in (int,float) and math.isfinite(v) and 0<v<100 for v in gains): continue
+        matched.append({"patch_sha256":key,"original_candidate":x["id"],"new_candidate":y["id"],
+                        "original_reduction_percent":gains[0],"new_reduction_percent":gains[1],
+                        "original_host":xa.get("host"),"new_host":ya.get("host"),
+                        "candidate_tree":xa["revisions"]["candidate"]["tree"]})
+    if not matched: raise ValueError("No matching independently confirmed candidate with identical source and workload")
+    return {"mode":"candidate_portability","status":"matched_confirmations","matches":matched,
+            "baseline":a["baseline"],"objective":a["objective"],
+            "limitations":["Imported evidence only; no remote hardware tests are executed.","Reported host identity and workload settings require operator review. No universal performance guarantee."]}

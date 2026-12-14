@@ -135,6 +135,7 @@ def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=N
         raise ValueError("Mutation search requires at least five timing samples")
     # Profiling passes are independent of the mutation timing experiment.
     cfg = copy.deepcopy(cfg)
+    from integration.build_cache import independent
     profile_argv=cfg.get("profiling",{}).get("command",cfg["benchmark"])
     can_reprofile=bool(manifest["reprofile_confirmed"] and not gpu and len(profile_argv)>=2 and profile_argv[0]=="{python}" and (not profile_argv[1].startswith("-") or profile_argv[1]=="-m" and len(profile_argv)>2))
     cfg["profiling"] = {"gpu":copy.deepcopy(gpu)} if gpu else {}
@@ -325,7 +326,8 @@ def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=N
                     for attempt in range(retries+1):
                         experiment_count+=1
                         stage(name+" · "+phase+" build / validation / benchmark · attempt "+str(attempt+1))
-                        measurements=experiment(str(clone),phase_cfg,sha,candidate)
+                        trial_cfg=independent(phase_cfg) if phase!="initial" else phase_cfg
+                        measurements=experiment(str(clone),trial_cfg,sha,candidate)
                         assessment=assess_trial(measurements,manifest,anchor,assess)
                         attempts.append({"assessment":assessment,"measurements":measurements,"sampling":sample_settings(phase_cfg)})
                         row[phase+"_sampling"]=sample_settings(phase_cfg)
@@ -358,7 +360,7 @@ def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=N
                         else:
                             experiment_count+=1
                             stage(name+" · parent comparison")
-                            report=experiment(str(clone),phase_cfg,parent["commit"],candidate)
+                            report=experiment(str(clone),independent(phase_cfg),parent["commit"],candidate)
                             from .trials import candidate_anchor
                             row["parent_measurements"]=report
                             row["parent_confirmation"]=assess_trial(report,manifest,candidate_anchor(parent["confirmation_measurements"]),assess)
@@ -435,7 +437,7 @@ def search(repo, cfg, baseline, manifest, output, run, experiment, resume_from=N
                     experiment_count+=1
                     try:
                         stage(row["id"]+" · finalist recheck")
-                        report=experiment(str(clone),cfg,sha,row["commit"])
+                        report=experiment(str(clone),independent(cfg),sha,row["commit"])
                         trial=assess_trial(report,manifest,anchor,assess)
                         row["finalist_measurements"]=report
                     except (OSError,ValueError,RuntimeError,subprocess.TimeoutExpired) as exc:

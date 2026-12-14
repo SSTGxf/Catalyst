@@ -187,6 +187,9 @@ def details(entry):
             assessment=trial.get("assessment",{}); evidence=trial.get("evidence",{})
             row("Rebuild trial "+str(i+1),timing(evidence,"baseline"),timing(evidence,"candidate"),assessment.get("time_reduction_percent"),str(assessment.get("decision"))+" · tests "+check(evidence.get("configured_tests_passed")),"ms")
         row("Artifact",note=str(r.get("status"))+" · "+str(r.get("artifact_sha256","")))
+    elif mode=="Comparison" and r.get("mode")=="candidate_portability":
+        for match in r.get("matches",[]):
+            row(match["original_candidate"]+" / "+match["new_candidate"],match["original_reduction_percent"],match["new_reduction_percent"],note="Independent confirmed reduction on each host",unit="%")
     elif mode=="Comparison" and r:
         row(str(r.get("metric","Historical baseline")),r.get("baseline_ms"),r.get("candidate_ms"),r.get("change_percent"),
             str(r.get("signal",""))+" · positive change means slower","ms")

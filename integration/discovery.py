@@ -128,10 +128,11 @@ def discover(repo,baseline="HEAD",benchmark=None,build_system=None,compiler_cach
     def add_system(name,evidence,commands):
         systems.append({"name":name,"evidence":evidence})
         builds[name]=commands
+    cache=None
     if "CMakeLists.txt" in entries:
         configure=["cmake","-S",".","-B","catalyst-build","-DCMAKE_BUILD_TYPE=Release"]
         if compiler_cache:
-            cache=shutil.which("ccache") or shutil.which("sccache")
+            cache=shutil.which("ccache")
             if cache:
                 configure.extend(["-DCMAKE_C_COMPILER_LAUNCHER="+cache,"-DCMAKE_CXX_COMPILER_LAUNCHER="+cache])
         add_system("cmake",["CMakeLists.txt"],[configure,["cmake","--build","catalyst-build","--config","Release"]])
@@ -243,8 +244,10 @@ def discover(repo,baseline="HEAD",benchmark=None,build_system=None,compiler_cach
         if not blockers and chosen:
             config={"build":builds[chosen],"test":[tests[chosen]["command"]],"benchmark":benchmark,
                     "samples":5,"warmups":1,"timeout_seconds":300,"min_improvement_percent":5}
-    if compiler_cache and chosen=="cmake" and not (shutil.which("ccache") or shutil.which("sccache")):
-        blockers.append("Requested compiler cache not installed; no launcher added")
+    if compiler_cache and chosen=="cmake" and not cache:
+        blockers.append("Verified ccache not installed; no launcher added")
+    if config and compiler_cache and chosen=="cmake" and cache:
+        config["build_cache"]={"kind":"ccache","launcher":cache,"mode":"strict"}
     gpu=bool(config and config.get("profiling",{}).get("gpu",{}).get("objective"))
     for path,source in scanned.items():
         if len(automatic)+len(marked)>=1024:

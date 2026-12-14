@@ -53,7 +53,7 @@ def load_config(path):
     if not isinstance(cfg, dict):
         raise ValueError("Configuration must be an object")
     unknown = set(cfg) - {"build", "test", "benchmark", "warmups", "samples",
-                          "timeout_seconds", "min_improvement_percent", "profiling", "validation", "memory_checks", "stress_checks", "regression_checks", "acceptance", "provenance", "pgo"}
+                          "timeout_seconds", "min_improvement_percent", "profiling", "validation", "memory_checks", "stress_checks", "regression_checks", "acceptance", "provenance", "pgo", "build_cache"}
     if unknown:
         raise ValueError(f"Unknown configuration keys: {sorted(unknown)}")
     for stage in ("build", "test"):
@@ -65,6 +65,8 @@ def load_config(path):
     command(cfg.get("benchmark"))
     from integration.pgo import configure_pgo
     configure_pgo(cfg,command)
+    from integration.build_cache import configure_cache
+    configure_cache(cfg)
     for key, default, minimum in (("warmups", 2, 0), ("samples", 9, 3),
                                   ("timeout_seconds", 300, 1)):
         value = cfg.setdefault(key, default)
@@ -116,7 +118,7 @@ def load_config(path):
     configure_provenance(cfg)
     return cfg
 
-def run(argv, cwd, timeout, capture=False):
+def run(argv, cwd, timeout, capture=False, env=None):
     if argv and argv[0] == "git":
         argv = [find_git(), *argv[1:]]
     elif argv and argv[0] == "cmake":
@@ -127,7 +129,7 @@ def run(argv, cwd, timeout, capture=False):
     with tempfile.TemporaryFile() as out:
         from execution import run_contained
         p = run_contained(argv, cwd=cwd, stdin=subprocess.DEVNULL,
-                           stdout=out, stderr=subprocess.STDOUT, timeout=timeout)
+                           stdout=out, stderr=subprocess.STDOUT, timeout=timeout,env=env)
         elapsed = (time.perf_counter_ns() - start) / 1e9
         if p.returncode:
             out.seek(max(0, out.tell() - 8192))
@@ -186,6 +188,8 @@ def experiment(repo, cfg, baseline, candidate, trace_dir=None, artifact_callback
             identities[label] = identity(clone, sha, ref, cfg.get("provenance", {}).get(label), run, timeout)
             path = checkout(label, sha)
             paths[label], revisions[label] = path, sha
+        from integration.build_cache import environment
+        cache_env=environment(cfg,root)
         # Resolve both identities before running any stage, so rejections remain attributable.
         for label, path in paths.items():
             from integration.pgo import build_steps
@@ -199,7 +203,10 @@ def experiment(repo, cfg, baseline, candidate, trace_dir=None, artifact_callback
                             caches = tracked_build_cache(path, run, timeout)
                             if caches:
                                 raise ValueError("Committed CMake cache contaminates isolated build: "+", ".join(caches[:10]))
-                        row["elapsed_seconds"]=run(argv, path, timeout)
+                        if stage=="build" and cache_env is not None:
+                            row["cache_policy"]=cfg["build_cache"]["mode"]
+                            row["elapsed_seconds"]=run(argv,path,timeout,env=cache_env)
+                        else: row["elapsed_seconds"]=run(argv, path, timeout)
                         row["status"] = "passed"
                         stages.append(row)
                     except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
@@ -351,6 +358,7 @@ def main():
     parser.add_argument("--runtime-frames", help="New screenshot output directory")
     parser.add_argument("--app-benchmark", help="Trusted application benchmark JSON (no Git required)")
     parser.add_argument("--compare-reports",nargs=2,metavar=("ORIGINAL","NEW"),help="Compare saved validated baseline evidence")
+    parser.add_argument("--compare-candidates",action="store_true",help="Compare matching verified patches in two saved mutation reports")
     parser.add_argument("--github-status",nargs=3,metavar=("REPOSITORY","BRANCH","LOCAL_COMMIT"))
     parser.add_argument("--github-pr")
     parser.add_argument("--check-release",action="store_true")
@@ -415,15 +423,16 @@ def main():
         if not args.report or any((args.repo,args.config,args.mutations,args.discover,args.import_source,args.doctor,args.app_benchmark,args.publish_run,args.runtime_record,args.runtime_replay,args.runtime_compare)):
             parser.error("Historical comparison requires two reports and new output report only")
         try:
-            from reporting.compare_runs import compare
+            from reporting.compare_runs import compare,compare_candidates
             from studio.model import read_json
             a,b=(read_json(p) for p in args.compare_reports)
             if not isinstance(a,dict) or not isinstance(b,dict): raise ValueError("Invalid saved reports")
-            result=compare(a,b)
+            result=compare_candidates(a,b) if args.compare_candidates else compare(a,b)
             with Path(args.report).open("x",encoding="utf-8") as out: json.dump(result,out,indent=2,allow_nan=False)
             print(json.dumps(result,indent=2)); return 0
         except (OSError,ValueError,KeyError,TypeError,ZeroDivisionError) as exc:
             print("Historical comparison failed: "+str(exc),file=sys.stderr); return 1
+    if args.compare_candidates: parser.error("--compare-candidates requires --compare-reports")
     if args.publish_run:
         if not all((args.publish_candidate,args.publish_repository,args.publish_base,args.report)) or any((args.repo,args.config,args.mutations,args.discover,args.import_source,args.doctor,args.app_benchmark,args.runtime_record,args.runtime_replay,args.runtime_compare)):
             parser.error("Publication requires candidate, repository, base and a new report; excludes experiments")
