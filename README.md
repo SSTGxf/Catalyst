@@ -171,6 +171,10 @@ python catalyst.py --repo F:/project --discover --plan-dir discovery-run
 
 Discovery inspects a pinned committed Git tree without running project code, identifies build/test/benchmark candidates and dependencies, and writes proposed configuration and mutation plans where sufficient information exists. Review and approve these plans before execution. Matching Python profile evidence can guide marked-site selection. Progressive adaptive depth, baseline drift guards, checkpoint recovery with fresh confirmation, optional finalist rechecks and validated edit consolidation strengthen search reliability. Existing ccache/sccache can be proposed for CMake; unchecked build artifacts are never reused. See [v0.6.9 integration and validation](docs/v0.6.9.md).
 
+## v0.7.0 developer preview
+
+Opt-in C/C++ `constexpr` and Python integer assignment tuning extend the existing mutation system to parameters that are not preprocessor macros. See [v0.7.0 design and limitations](docs/v0.7.0.md). Development milestone; physical performance is not yet verified.
+
 ## Roadmap
 
 - v0.1 — isolated builds, tests, repeated wall-clock benchmarks and JSON reports

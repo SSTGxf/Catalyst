@@ -26,6 +26,39 @@ class MutationTests(unittest.TestCase):
         for n in (-10, 0, 1, 5, 1000, True):
             self.assertEqual(ns["f"](n), sum(range(n)))
 
+    def test_cpp_constexpr_variants(self):
+        src = b"// catalyst:constexpr 16 32 64\r\nstatic constexpr unsigned int TILE = 32;\r\n"
+        results = list(generate("app.cpp", src, ["cpp_constexpr"]))
+        self.assertEqual([r.rule for r in results], ["cpp_constexpr_TILE_16", "cpp_constexpr_TILE_64"])
+        self.assertEqual(results[1].replacement, src.replace(b"= 32;", b"= 64;"))
+        for bad in (src.replace(b"16 32 64", b"16 64"),
+                    src.replace(b"16 32 64", b"16 32 65537"),
+                    src.replace(b"= 32;", b"= 032;"),
+                    src.replace(b"constexpr", b"const", 2),
+                    src.replace(b"= 32;", b"= 32 + 1;")):
+            self.assertEqual(list(generate("app.cpp", bad, ["cpp_constexpr"])), [])
+        self.assertEqual(list(generate("app.cpp", src, ["cpp_define"])), [])
+
+    def test_python_integer_variants(self):
+        src = b"def f():\n    # catalyst:int 16 32 64\n    batch = 32\n    return batch\n"
+        results = list(generate("app.py", src, ["python_int"]))
+        self.assertEqual([r.rule for r in results], ["python_int_batch_16", "python_int_batch_64"])
+        for r, expected in zip(results, (16, 64)):
+            ns = {}
+            exec(r.replacement, ns)
+            self.assertEqual(ns["f"](), expected)
+        for bad in (src.replace(b"16 32 64", b"16 64"),
+                    src.replace(b"16 32 64", b"016 32 64"),
+                    src.replace(b"= 32", b"= 32 * 2"),
+                    src.replace(b"    batch", b"        batch"),
+                    b'"""\n# catalyst:int 16 32 64\nbatch = 32\n"""\n'):
+            self.assertEqual(list(generate("app.py", bad, ["python_int"])), [])
+        self.assertEqual(list(generate("app.py", src, ["python_range_sum"])), [])
+
+    def test_python_range_sum_ignores_string_marker(self):
+        src = b'"""\n# catalyst:range-sum\nreturn sum(range(n))\n"""\n'
+        self.assertEqual(list(generate("app.py", src, ["python_range_sum"])), [])
+
     def test_manifest_rejects_traversal(self):
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp)/"m.json"

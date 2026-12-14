@@ -71,6 +71,21 @@ class DiscoveryTests(unittest.TestCase):
         self.assertTrue(any(x["name"]=="Vulkan" for x in r["dependencies"]))
         self.assertTrue(any(x["kind"]=="numeric_tuning_macro" for x in r["static_suggestions"]))
 
+    def test_new_integer_rules_in_discovery(self):
+        self.put("app.py", "# catalyst:int 16 32 64\nBATCH = 32\n")
+        self.put("kernel.cpp", "// catalyst:constexpr 16 32 64\nconstexpr int TILE = 32;\n")
+        self.put(".catalyst/experiment.json", json.dumps({
+            "test": [["{python}", "-c", "assert True"]], "benchmark": ["{python}", "app.py"]}))
+        self.commit()
+        manifest = discover(self.repo)["proposed_manifest"]
+        self.assertEqual(set(manifest["rules"]), {"python_int", "cpp_constexpr"})
+        self.assertEqual(manifest["domains"], {
+            "app.py:1": ["python_int_BATCH_16", "python_int_BATCH_64"],
+            "kernel.cpp:1": ["cpp_constexpr_TILE_16", "cpp_constexpr_TILE_64"]})
+        p = self.root/"manifest.json"
+        p.write_text(json.dumps(manifest), encoding="utf-8")
+        load_manifest(p)
+
     def test_cargo_test_discovery(self):
         self.put("Cargo.toml","[package]\nname='fixture'\nversion='0.1.0'\n")
         self.put("src/main.rs","fn main() {}\n#[test]\nfn ok() {}\n")

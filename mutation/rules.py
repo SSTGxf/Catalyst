@@ -1,6 +1,8 @@
 """Opt-in, deterministic source transformation candidates."""
 from dataclasses import dataclass
 import re
+import io
+import tokenize
 from pathlib import PurePosixPath
 
 @dataclass(frozen=True)
@@ -20,8 +22,28 @@ class Edit:
     stop: int
     replacement_lines: tuple
 
-RULES = ("cpp_unroll", "python_range_sum", "glsl_define", "cpp_define", "hlsl_define")
+RULES = ("cpp_unroll", "python_range_sum", "glsl_define", "cpp_define", "hlsl_define", "cpp_constexpr", "python_int")
 CPP = {".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".hh"}
+
+def _python_comments(text):
+    """Only real full-line comment tokens can opt in Python source."""
+    try:
+        return {token.start[0] for token in tokenize.generate_tokens(io.StringIO(text).readline)
+                if token.type == tokenize.COMMENT}
+    except (tokenize.TokenError, IndentationError, SyntaxError):
+        return set()
+
+
+def _integer_choices(marker, current):
+    # Canonical positive decimal literals: no leading zero/octal ambiguity.
+    literals = marker.split()
+    if any(not re.fullmatch(r"[1-9][0-9]{0,4}", value) for value in literals):
+        return ()
+    values = sorted(set(map(int, literals)))
+    if not 2 <= len(values) <= 16 or current not in values or values[-1] > 65536:
+        return ()
+    return tuple(value for value in values if value != current)
+
 
 def generate_edits(path, original, rules):
     """Yield compact, baseline-relative edits at explicitly marked sites."""
@@ -31,6 +53,7 @@ def generate_edits(path, original, rules):
     except UnicodeDecodeError:
         return
     lines = text.splitlines(keepends=True)
+    python_comments = _python_comments(text) if suffix == ".py" else set()
     for i, line in enumerate(lines[:-1]):
         ending = "\r\n" if line.endswith("\r\n") else "\n"
         define_rule=("glsl_define" if suffix in {".comp",".glsl",".vert",".frag"} else
@@ -48,6 +71,21 @@ def generate_edits(path, original, rules):
                             continue
                         yield Edit(path,f"{define_rule}_{definition[2]}_{value}",i+1,i+1,i+2,
                                    (definition[1]+str(value)+definition[4],))
+        if "cpp_constexpr" in rules and suffix in CPP:
+            mark = re.fullmatch(r"[ \t]*// catalyst:constexpr ([0-9]+(?: [0-9]+){1,15})[ \t]*", line.rstrip("\r\n"))
+            declaration = re.fullmatch(r"([ \t]*(?:static[ \t]+)?constexpr[ \t]+(?:unsigned[ \t]+int|int|std::size_t|size_t)[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]*=[ \t]*)([1-9][0-9]{0,4})([ \t]*;[ \t]*(?:\r?\n)?)", lines[i+1])
+            if mark and declaration:
+                for value in _integer_choices(mark[1], int(declaration[3])):
+                    yield Edit(path, f"cpp_constexpr_{declaration[2]}_{value}", i+1, i+1, i+2,
+                               (declaration[1] + str(value) + declaration[4],))
+        if "python_int" in rules and suffix == ".py" and i+1 in python_comments:
+            mark = re.fullmatch(r"([ \t]*)# catalyst:int ([0-9]+(?: [0-9]+){1,15})[ \t]*", line.rstrip("\r\n"))
+            if mark:
+                assignment = re.fullmatch(re.escape(mark[1]) + r"([A-Za-z_][A-Za-z0-9_]*)([ \t]*=[ \t]*)([1-9][0-9]{0,4})([ \t]*(?:\r?\n)?)", lines[i+1])
+                if assignment:
+                    for value in _integer_choices(mark[2], int(assignment[3])):
+                        yield Edit(path, f"python_int_{assignment[1]}_{value}", i+1, i+1, i+2,
+                                   (mark[1] + assignment[1] + assignment[2] + str(value) + assignment[4],))
         if "cpp_unroll" in rules and suffix in CPP:
             match = re.fullmatch(r"([ \t]*)// catalyst:unroll[ \t]*", line.rstrip("\r\n"))
             if match and re.match(r"\s*for\s*\(", lines[i+1]):
@@ -62,7 +100,7 @@ def generate_edits(path, original, rules):
                     ]
                     insert = "".join(indent + s + ending for s in block)
                     yield Edit(path,f"cpp_unroll_{count}",i+1,i+1,i+1,(insert,))
-        if "python_range_sum" in rules and suffix == ".py":
+        if "python_range_sum" in rules and suffix == ".py" and i+1 in python_comments:
             # Explicit opt-in contract: built-in sum and range; standard integer n.
             match = re.fullmatch(r"([ \t]*)# catalyst:range-sum[ \t]*", line.rstrip("\r\n"))
             if not match:
