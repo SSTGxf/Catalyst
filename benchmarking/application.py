@@ -54,7 +54,7 @@ def summarize(values):
             "relative_mad":mad/median if median else None}
 
 def benchmark(config):
-    if not isinstance(config,dict) or set(config)-{"baseline","candidate","samples","warmups","timeout_seconds","telemetry"}:
+    if not isinstance(config,dict) or set(config)-{"baseline","candidate","samples","warmups","timeout_seconds","telemetry","hardware","gpu"}:
         raise ValueError("Unknown application benchmark option")
     targets={"baseline":_target(config.get("baseline"))}
     if "candidate" in config:
@@ -65,6 +65,11 @@ def benchmark(config):
     telemetry=config.get("telemetry",False)
     if type(telemetry) is not bool:
         raise ValueError("telemetry must be boolean")
+    hardware=config.get("hardware",False)
+    if type(hardware) is not bool:
+        raise ValueError("hardware must be boolean")
+    from .hardware import gpu_options
+    gpu=gpu_options(config["gpu"]) if "gpu" in config else None
     hashes={k:fingerprint(v["argv"][0]) for k,v in targets.items()}
     def ensure_identity(k):
         if fingerprint(targets[k]["argv"][0])!=hashes[k]:
@@ -77,18 +82,25 @@ def benchmark(config):
             if i>=warmups:
                 times[k].append(elapsed)
     rows={k:{**targets[k],"sha256":hashes[k],**summarize(times[k])} for k in labels}
-    if telemetry:
+    if telemetry or hardware:
         from profiling.telemetry import TelemetryProfiler
         for k in labels:
             try:
-                rows[k]["telemetry"]=TelemetryProfiler().collect(targets[k]["argv"],targets[k]["cwd"],timeout)
+                rows[k]["telemetry"]=TelemetryProfiler(interval=.25 if hardware else .05,host_sensors=hardware).collect(targets[k]["argv"],targets[k]["cwd"],timeout)
             except (OSError,RuntimeError,ValueError,subprocess.SubprocessError) as exc:
                 rows[k]["telemetry"]={"status":"unavailable","error":str(exc)}
+    if gpu:
+        from profiling.gpu.telemetry import collect_telemetry
+        for k in labels:
+            try:
+                rows[k]["gpu_telemetry"]=collect_telemetry({**gpu,"command":targets[k]["argv"]},targets[k]["cwd"],timeout)
+            except (OSError,RuntimeError,ValueError,subprocess.SubprocessError) as exc:
+                rows[k]["gpu_telemetry"]={"status":"unavailable","error":str(exc)}
     for k in labels:
         ensure_identity(k)
     result={"schema_version":1,"mode":"application_benchmark","status":"measured",
             "host":{"platform":platform.platform(),"machine":platform.machine(),"logical_cpus":os.cpu_count()},
-            "settings":{"samples":samples,"warmups":warmups,"timeout_seconds":timeout,"telemetry":telemetry},
+            "settings":{"samples":samples,"warmups":warmups,"timeout_seconds":timeout,"telemetry":telemetry,"hardware":hardware,"gpu":gpu},
             "targets":rows,"correctness":"not_verified","limitations":[
                 "Wall time includes process startup and shutdown; interactive applications must exit after a reproducible workload.",
                 "Only executable hashes are recorded, not libraries, assets or inputs.",

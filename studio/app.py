@@ -293,7 +293,7 @@ class Studio(QMainWindow):
         brandbox.addWidget(label("Optimization Engine for High-Performance Computing","muted"))
         top.addLayout(brandbox)
         top.addStretch()
-        top.addWidget(label("v0.8.7  •  application benchmarking","muted"))
+        top.addWidget(label("v0.8.8  •  hardware evidence","muted"))
         top.setContentsMargins(12,4,12,4)
         outer.addLayout(top)
         body = QHBoxLayout()
@@ -618,6 +618,11 @@ class Studio(QMainWindow):
         benches.addWidget(self.app_samples)
         self.app_telemetry=QCheckBox("Collect process CPU/RAM telemetry in separate runs")
         benches.addWidget(self.app_telemetry)
+        self.app_hardware=QCheckBox("Collect host per-core CPU, clocks and available temperature sensors")
+        benches.addWidget(self.app_hardware)
+        self.app_gpu=QComboBox(); self.app_gpu.addItems(["Disabled","windows_cim","nvidia_smi","linux_amdgpu"])
+        self.app_gpu_adapter=QLineEdit(); self.app_gpu_adapter.setPlaceholderText("Explicit adapter ID (LUID, GPU UUID or cardN)")
+        gpu_row=QHBoxLayout(); gpu_row.addWidget(self.app_gpu); gpu_row.addWidget(self.app_gpu_adapter,1); benches.addLayout(gpu_row)
         self.app_start=action(benches,"Run application benchmark",self.benchmark_application)
         self.app_result=QPlainTextEdit(); self.app_result.setReadOnly(True)
         benches.addWidget(self.app_result,1)
@@ -826,7 +831,8 @@ class Studio(QMainWindow):
                 if not path.is_absolute() or not path.is_file() or not isinstance(values,list) or any(not isinstance(v,str) or not v for v in values):
                     raise ValueError("Select an executable and a JSON array of argument strings")
                 return {"argv":[str(path),*values],"cwd":str(path.parent)}
-            cfg={"baseline":target(self.app_baseline,self.app_args),"samples":self.app_samples.value(),"telemetry":self.app_telemetry.isChecked()}
+            cfg={"baseline":target(self.app_baseline,self.app_args),"samples":self.app_samples.value(),"telemetry":self.app_telemetry.isChecked(),"hardware":self.app_hardware.isChecked()}
+            if self.app_gpu.currentText()!="Disabled": cfg["gpu"]={"backend":self.app_gpu.currentText(),"adapter":self.app_gpu_adapter.text().strip()}
             if self.app_candidate.text().strip(): cfg["candidate"]=target(self.app_candidate,self.app_candidate_args)
             folder=self.store/"benchmarks"/uuid.uuid4().hex
             folder.mkdir(parents=True)

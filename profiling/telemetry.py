@@ -23,14 +23,18 @@ def hardware():
 class TelemetryProfiler:
     name = "process_tree_sampling"
 
-    def __init__(self, interval=0.05):
+    def __init__(self, interval=0.05, host_sensors=False):
         if not 0.01 <= interval <= 10:
             raise ValueError("interval must be between 0.01 and 10 seconds")
         self.interval = interval
+        self.host_sensors = host_sensors
 
     def collect(self, argv, cwd, timeout):
         ps = require_psutil()
         argv = resolve_argv(argv, cwd)
+        if self.host_sensors:
+            from benchmarking.hardware import host_sample, summarize_host
+            ps.cpu_percent(percpu=True)
         samples, counters, threads, known = [], {}, {}, {}
         missing, dropped, peak = 0, 0, 0
         with tempfile.TemporaryFile() as out:
@@ -67,8 +71,10 @@ class TelemetryProfiler:
                     if count:
                         peak = max(peak, rss)
                         if len(samples) < 20000:
-                            samples.append({"elapsed_seconds": elapsed, "rss_sum_bytes": rss,
-                                            "processes": count, "threads": nt})
+                            row={"elapsed_seconds": elapsed, "rss_sum_bytes": rss,
+                                 "processes": count, "threads": nt}
+                            if self.host_sensors: row["host"]=host_sample(ps)
+                            samples.append(row)
                         else:
                             dropped += 1
                     time.sleep(min(self.interval, max(0, timeout - (time.monotonic()-start))))
@@ -90,7 +96,8 @@ class TelemetryProfiler:
         ranked = [{"pid": k[0], "process_created_epoch": k[1], "tid": k[2],
                    "observed_cpu_seconds": v, "share": v/total if total else None}
                   for k,v in sorted(threads.items(), key=lambda kv: -kv[1])]
-        return {"backend": self.name, "status": "ok" if samples else "insufficient_samples",
+        return {**({"host_evidence":summarize_host(samples)} if self.host_sensors else {}),
+                "backend": self.name, "status": "ok" if samples else "insufficient_samples",
                 "sample_count": len(samples), "dropped_samples": dropped,
                 "missing_observations": missing, "interval_seconds": self.interval,
                 "instrumented_wall_seconds": elapsed,
