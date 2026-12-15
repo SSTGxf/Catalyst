@@ -20,6 +20,10 @@ def main():
     sub=p.add_subparsers(dest="command",required=True)
     a=sub.add_parser("index");a.add_argument("repo");a.add_argument("--revision",default="HEAD")
     a=sub.add_parser("native-ast");a.add_argument("ast")
+    a=sub.add_parser("native-merge");a.add_argument("asts",nargs="+")
+    a=sub.add_parser("impact");a.add_argument("baseline");a.add_argument("candidate")
+    a=sub.add_parser("archive-store");a.add_argument("database");a.add_argument("scope");a.add_argument("kind");a.add_argument("evidence")
+    a=sub.add_parser("archive-search");a.add_argument("database");a.add_argument("scope");a.add_argument("kind")
     a=sub.add_parser("revision-search");a.add_argument("repo");a.add_argument("good");a.add_argument("bad");a.add_argument("--classifications")
     a=sub.add_parser("diagnose");a.add_argument("baseline");a.add_argument("candidate")
     a=sub.add_parser("display");a.add_argument("csv");a.add_argument("--pid",type=int,required=True);a.add_argument("--swap-chain")
@@ -38,6 +42,16 @@ def main():
     elif args.command=="native-ast":
         from analysis.native_graph import import_ast
         result=import_ast(args.ast)
+    elif args.command=="native-merge":
+        from analysis.native_merge import merge
+        result=merge(args.asts)
+    elif args.command=="impact":
+        from analysis.impact import impact
+        result=impact(read(args.baseline),read(args.candidate))
+    elif args.command in ("archive-store","archive-search"):
+        from analysis.archive import Archive
+        archive=Archive(args.database);scope=read(args.scope)
+        result={"digest":archive.store(scope,args.kind,read(args.evidence))} if args.command=="archive-store" else {"records":archive.search(scope,args.kind)}
     elif args.command=="revision-search":
         from analysis.revision_search import history,next_experiment
         revisions=history(args.repo,args.good,args.bad)
