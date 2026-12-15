@@ -1457,7 +1457,7 @@ class Studio(QMainWindow):
             spec=configure_build(json.loads(raw),json.loads(replay))
             dialog=QDialog(self);dialog.setWindowTitle("Review physical execution")
             dialog.resize(840,640); layout=QVBoxLayout(dialog)
-            warning=label("Trusted local build/test commands will execute with your permissions. Use a dedicated offline test copy, disposable save and unlocked desktop. Child-process containment and physical qualification are incomplete.")
+            warning=label("Trusted local build/test commands will execute with your permissions. Use a dedicated offline test copy, disposable save and unlocked desktop. Windows job-object cleanup is required, but is not a security sandbox. Physical qualification is incomplete.")
             warning.setWordWrap(True);layout.addWidget(warning)
             view=QPlainTextEdit();view.setReadOnly(True);view.setPlainText(json.dumps(spec,indent=2));layout.addWidget(view,1)
             digest=hashlib.sha256(raw+bytes(1)+replay).hexdigest()

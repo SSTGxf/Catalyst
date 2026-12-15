@@ -12,7 +12,7 @@ Run the approved pass:
 
     python tools/catalyst_v1.py sidecar sidecar.json replay.json new-capture-dir --approve-sha256 HASH --report new-capture.json
 
-F12 aborts foreground replay. Root processes are stopped; child process containment is not implemented. This prototype does not run unattended, upload evidence, select GPUs by verified workload identity or automatically approve candidates. Keep raw ETW and logs local; they may contain process names. Verify exact hardware identity, correctness, workload repeatability and independent confirmation before using physical gates. ETW is not optical proof. The v1.0 scope ledger lists remaining required work.
+F12 aborts foreground replay. Physical comparison requires Windows kill-on-close job assignment for its game, sidecar and capture processes; denial aborts the pass. Assignment is after launch and is not a security sandbox. This prototype does not run unattended, upload evidence, select GPUs by verified workload identity or automatically approve candidates. Keep raw ETW and logs local; they may contain process names. Verify exact hardware identity, correctness, workload repeatability and independent confirmation before using physical gates. ETW is not optical proof. The v1.0 scope ledger lists remaining required work.
 
 ## Repeated comparisons and pinned builds
 

@@ -8,6 +8,7 @@ import uuid
 from .session import launch, cleanup, wait_until, executable
 from .plan import validate, KEYS
 from .windows import Desktop
+from .containment import ProcessJobs
 from profiling.gpu.display import analyze, capture_span, qpc_frequency
 from profiling.gpu.frame_identity import correlate
 
@@ -50,7 +51,7 @@ class StopEvent:
 def run(config,plan,output):
     """Run one locally reviewed pass, not an acceptance decision.
 
-    Sidecar placeholders are whole argv tokens. Only root processes are managed.
+    Sidecar placeholders are whole argv tokens. Windows job assignment is required for process cleanup.
     Input replay and capture require a dedicated unlocked Windows desktop.
     """
     if os.name!="nt": raise RuntimeError("Physical replay requires Windows")
@@ -73,8 +74,10 @@ def run(config,plan,output):
     root=Path(output).resolve();root.mkdir(parents=True,exist_ok=False)
     trace=root/"producer.csv"; raw=root/"presentmon.csv"
     game_proc=side_proc=cap=desk=event=None
+    jobs=ProcessJobs()
     try:
-        game_proc=launch(game,config["game_args"]);desk=Desktop(game_proc.pid);desk.acquire(game_proc)
+        game_proc=launch(game,config["game_args"]);jobs.attach(game_proc)
+        desk=Desktop(game_proc.pid);desk.acquire(game_proc)
         wait_until(game_proc,desk,time.monotonic()+plan["startup_seconds"],plan["size"])
         if any(desk.down(k) for k in (*KEYS,1,2)): raise RuntimeError("Release physical controls before replay")
         if "{stop_event}" in argv: event=StopEvent()
@@ -92,6 +95,7 @@ def run(config,plan,output):
                 with (root/"sidecar.log").open("wb") as log:
                     side_proc=subprocess.Popen([str(side),*[tokens.get(a,a) for a in argv]],cwd=side.parent,
                         stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,creationflags=subprocess.CREATE_NO_WINDOW)
+                    jobs.attach(side_proc)
             else:
                 with (root/"presentmon.log").open("wb") as log:
                     cap=subprocess.Popen([str(pm),"--process_name",game.name,"--process_name",side.name,
@@ -99,6 +103,7 @@ def run(config,plan,output):
                         "--v1_metrics","--qpc_time","--timed",str(plan["seconds"]-plan["warmup_seconds"]),
                         "--terminate_after_timed","--no_console_stats"],stdin=subprocess.DEVNULL,stdout=log,
                         stderr=subprocess.STDOUT,creationflags=subprocess.CREATE_NO_WINDOW)
+                    jobs.attach(cap)
         wait_until(game_proc,desk,start+plan["seconds"],plan["size"])
         deadline=time.monotonic()+15
         while cap.poll() is None:
@@ -120,7 +125,7 @@ def run(config,plan,output):
         result={"status":"measured","game":analyze(raw,game_proc.pid),
                 "sidecar":correlate(raw,trace,side_proc.pid,content=Path(str(trace)+".content.csv")),
                 "limitations":["Single pass; repeatability and adapter selection not verified.",
-                               "Root-process cleanup only; do not use launchers or shared desktops.",
+                               "Windows job-object cleanup enabled; launch-time assignment is not a security sandbox.",
                                "Game replay and sidecar focus require physical qualification."]}
         if result["game"]["status"]!="measured" or result["sidecar"]["status"]!="measured":
             result["status"]="unverified"
@@ -153,4 +158,7 @@ def run(config,plan,output):
             stop(side_proc)
         finally:
             if event: event.close()
-            if game_proc is not None: cleanup(game_proc,desk)
+            try:
+                if game_proc is not None: cleanup(game_proc,desk)
+            finally:
+                jobs.close()

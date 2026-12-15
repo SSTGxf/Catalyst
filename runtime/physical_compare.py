@@ -147,7 +147,7 @@ def compare(config, plan, output):
                 if file_sha(game)!=b["game_sha256"] or file_sha(pm)!=b["presentmon_sha256"]:
                     raise ValueError("Native executable identity changed")
                 raw=root/f"native-{i+1:02}.csv"
-                r=replay(game,b["game_args"],plan,presentmon=pm,csv=raw)
+                r=replay(game,b["game_args"],plan,presentmon=pm,csv=raw,contain=True)
                 evidence=analyze(raw,r["pid"])
                 if evidence["status"]=="measured":
                     span=capture_span(raw,r["pid"],evidence["selected_chain"])
