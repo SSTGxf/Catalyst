@@ -26,6 +26,7 @@ def main(argv=None):
     a=sub.add_parser("archive-search");a.add_argument("database");a.add_argument("scope");a.add_argument("kind")
     a=sub.add_parser("repair-run");a.add_argument("repo");a.add_argument("spec");a.add_argument("config");a.add_argument("output");a.add_argument("--approve-sha256",required=True);a.add_argument("--stop-file")
     a=sub.add_parser("repair-plan");a.add_argument("repo");a.add_argument("good");a.add_argument("current");a.add_argument("paths",nargs="+");a.add_argument("--max-candidates",type=int,default=24)
+    a=sub.add_parser("revision-run");a.add_argument("repo");a.add_argument("spec");a.add_argument("config");a.add_argument("output");a.add_argument("--approve-sha256",required=True);a.add_argument("--stop-file")
     a=sub.add_parser("revision-search");a.add_argument("repo");a.add_argument("good");a.add_argument("bad");a.add_argument("--classifications")
     a=sub.add_parser("diagnose");a.add_argument("baseline");a.add_argument("candidate")
     a=sub.add_parser("display");a.add_argument("csv");a.add_argument("--pid",type=int,required=True);a.add_argument("--swap-chain")
@@ -54,8 +55,11 @@ def main(argv=None):
         from analysis.archive import Archive
         archive=Archive(args.database);scope=read(args.scope)
         result={"digest":archive.store(scope,args.kind,read(args.evidence))} if args.command=="archive-store" else {"records":archive.search(scope,args.kind)}
-    elif args.command=="repair-run":
-        from mutation.repair_runner import execute
+    elif args.command in ("repair-run","revision-run"):
+        if args.command=="repair-run":
+            from mutation.repair_runner import execute
+        else:
+            from analysis.revision_runner import execute
         spec_raw=Path(args.spec).read_bytes();config_raw=Path(args.config).read_bytes()
         if len(spec_raw)>1024*1024 or len(config_raw)>1024*1024: raise ValueError("Repair plan exceeds size budget")
         if hashlib.sha256(spec_raw+b"\0"+config_raw).hexdigest()!=args.approve_sha256: raise ValueError("Repair approval hash mismatch")
