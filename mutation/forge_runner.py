@@ -8,6 +8,8 @@ from .coupled import propose as coupled
 from .regression_repair import propose as historical
 from .repair_runner import execute_candidates
 from .search import configure_timing_policy
+from integration.discovery import tree
+from pathlib import PurePosixPath
 
 SHA=re.compile(r"[0-9a-f]{40}")
 
@@ -19,7 +21,7 @@ def digest(value):
 def prepare(spec,native_output=None):
     from catalyst import load_config
     import tempfile
-    if not isinstance(spec,dict) or set(spec)!={"repo","revision","kind","transformation","experiment","max_candidates","max_wall_seconds","policy"}:
+    if not isinstance(spec,dict) or not {"repo","revision","kind","transformation","experiment","max_candidates","max_wall_seconds","policy"}<=set(spec) or set(spec)-{"repo","revision","kind","transformation","experiment","max_candidates","max_wall_seconds","policy","protected_paths"}:
         raise ValueError("Invalid Forge plan")
     if not isinstance(spec["repo"],str) or not Path(spec["repo"]).is_absolute() or not isinstance(spec["revision"],str) or not SHA.fullmatch(spec["revision"]):
         raise ValueError("Trusted local repository and full revision required")
@@ -62,6 +64,32 @@ def prepare(spec,native_output=None):
             raise ValueError("Invalid functional failure signature")
         plan=historical(spec["repo"],reference,spec["revision"],t["paths"],spec["max_candidates"])
     else: raise ValueError("Unsupported Forge transformation kind")
+    # Keep the reviewed test and validation harness immutable. Explicit
+    # protected paths supplement recognition of direct argv files and
+    # conventional test directories; transitive imports are not inferred.
+    sha,entries,_=tree(spec["repo"],spec["revision"])
+    if sha!=spec["revision"]: raise ValueError("Forge source revision mismatch")
+    declared=spec.get("protected_paths",[])
+    if not isinstance(declared,list) or any(not isinstance(p,str) or p not in entries for p in declared):
+        raise ValueError("Protected paths must be existing pinned repository files")
+    protected=set(declared)
+    for path in entries:
+        p=PurePosixPath(path)
+        if any(x.lower() in ("test","tests","testing","validation","fixtures") for x in p.parts[:-1]) or p.name.startswith("test_") or p.name.endswith("_test.py"):
+            protected.add(path)
+    for cmd in [*cfg["test"],*[r["command"] for r in cfg["validation"]]]:
+        for arg in cmd:
+            path=arg.replace("\\","/")
+            if path.startswith("./"): path=path[2:]
+            if path in entries: protected.add(path)
+    allowed=[]
+    for candidate in plan["candidates"]:
+        overlap=sorted(set(candidate["expected_blobs"])&protected)
+        if overlap:
+            plan.setdefault("excluded",[]).append({"candidate":candidate["id"],"reason":"immutable validation harness","paths":overlap})
+        else: allowed.append(candidate)
+    plan["candidates"]=allowed
+    plan["protected_paths"]=sorted(protected)
     return cfg,policy,plan,reference,signature
 
 

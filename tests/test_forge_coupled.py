@@ -39,16 +39,18 @@ class ForgeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);repo,git=self.repo(root)
             src=repo/"app.py"
-            src.write_bytes(b"import sys\nif '--check' in sys.argv: assert True, 'EXPECTED_FAILURE'\nprint(1)\n")
+            src.write_bytes(b"def answer():\n    return 1\nif __name__ == '__main__': print(answer())\n")
+            (repo/"test_app.py").write_bytes(b"from app import answer\nassert answer() == 1, 'EXPECTED_FAILURE'\n")
+            (repo/"validate_app.py").write_bytes(b"from app import answer\nprint(answer())\n")
             git("add",".");git("commit","-m","good");good=git("rev-parse","HEAD")
-            src.write_bytes(b"import sys\nif '--check' in sys.argv: assert False, 'EXPECTED_FAILURE'\nprint(1)\n")
+            src.write_bytes(b"def answer():\n    return 2\nif __name__ == '__main__': print(answer())\n")
             git("add",".");git("commit","-m","bad");bad=git("rev-parse","HEAD")
             spec={"repo":str(repo),"revision":bad,"kind":"functional_repair","transformation":{"good":good,"paths":["app.py"],"signature":{"stage":"test","contains":"EXPECTED_FAILURE"}},
-                  "experiment":{"test":[["{python}","app.py","--check"]],"benchmark":["{python}","app.py"],"samples":5,"warmups":0,"timeout_seconds":30,
-                                "validation":[{"name":"output","kind":"exact","command":["{python}","app.py"]}]},
+                  "experiment":{"test":[["{python}","test_app.py"]],"benchmark":["{python}","app.py"],"samples":5,"warmups":0,"timeout_seconds":30,
+                                "validation":[{"name":"output","kind":"exact","command":["{python}","validate_app.py"]}]},
                   "max_candidates":2,"max_wall_seconds":120,"policy":{"max_relative_mad":.05,"min_win_fraction":.8}}
             result=execute(spec,digest(spec),root/"out")
             self.assertEqual(len(result["reviewable"]),1,result)
             self.assertEqual(result["trials"][0]["status"],"functional_review_required")
             self.assertEqual(git("rev-parse","HEAD"),bad)
-            self.assertIn(b"assert False",src.read_bytes())
+            self.assertIn(b"return 2",src.read_bytes())

@@ -41,7 +41,7 @@ def validate(spec):
         if not isinstance(j,dict): raise ValueError("Invalid adapter settings")
         required={"profile":{"config"},"native_collect":{"config"},"line_probe":{"script","args","timeout"},
                   "revision_run":{"spec","config"},"repair_run":{"spec","config"},
-                  "optimize_run":{"config"},"physical_compare":{"config","replay"}}[action]
+                  "optimize_run":{"config"},"forge_run":{"spec"},"physical_compare":{"config","replay"}}[action]
         if set(j)!=required: raise ValueError("Invalid adapter settings: "+action)
         if action in ("profile","revision_run","repair_run","optimize_run"):
             if not isinstance(j["config"],dict): raise ValueError("Expected embedded experiment configuration")
@@ -53,6 +53,12 @@ def validate(spec):
                 key="bad" if action=="revision_run" else "current"
                 if not isinstance(j["spec"],dict) or j["spec"].get("good")!=b["revision"] or j["spec"].get(key)!=c["revision"]:
                     raise ValueError("Historical job revision mismatch")
+        elif action=="forge_run":
+            conf=j["spec"]
+            if not isinstance(conf,dict) or conf.get("revision")!=c["revision"] or Path(conf.get("repo","")).resolve()!=Path(spec["repo"]).resolve():
+                raise ValueError("Forge job source mismatch")
+            if conf.get("kind")=="functional_repair" and conf.get("transformation",{}).get("good")!=b["revision"]:
+                raise ValueError("Forge functional reference mismatch")
         elif action=="native_collect":
             if not isinstance(j["config"],dict) or j["config"].get("revision")!=c["revision"] or Path(j["config"].get("repo","")).resolve()!=Path(spec["repo"]).resolve():
                 raise ValueError("Native job source mismatch")
@@ -144,6 +150,9 @@ def run_job(action,job,source,b,c,folder,archive_path,stop_file,hypothesis):
     elif action=="repair_run":
         from mutation.repair_runner import execute
         result=execute(source,job["spec"],config_path,folder/"repair",stop_file)
+    elif action=="forge_run":
+        from mutation.forge_runner import execute,digest
+        result=execute(job["spec"],digest(job["spec"]),folder/"forge",stop_file)
     elif action=="optimize_run":
         from .optimization_workflow import prepare,execute
         plan=prepare(source,cs["revision"],config_path,cs["environment"],cs["project"])
@@ -206,6 +215,7 @@ def execute(spec,approved,output,archive_path,stop_file=None):
                     # An unsuccessful correctness check must not be followed by
                     # ordinary optimization merely because its adapter is available.
                     remaining.pop("optimize_run",None)
+                    remaining.pop("forge_run",None)
             elif action=="physical_compare":
                 normalized=evidence_from_physical(result,b,c)
                 if normalized: b,c=normalized
@@ -220,6 +230,7 @@ def execute(spec,approved,output,archive_path,stop_file=None):
         save(root/f"step-{step:02}-receipt.json",row)
         if row["status"]=="unverified" and action=="profile":
             remaining.pop("optimize_run",None)
+            remaining.pop("forge_run",None)
     if report["status"]=="completed" and (any(r["status"]=="unverified" for r in report["steps"]) or report.get("final_decision",{}).get("kind")=="collect_evidence"):
         report["status"]="needs_evidence"
     report["budget_remaining"]=budget

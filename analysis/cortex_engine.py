@@ -12,7 +12,7 @@ from .archive import canonical
 
 SHA=re.compile(r"[0-9a-f]{40}")
 MODES={"understand","diagnose","repair","optimize","compatibility","evolution","regression","research","audit"}
-ACTIONS={"profile","native_collect","line_probe","revision_run","repair_run","optimize_run","physical_compare"}
+ACTIONS={"profile","native_collect","line_probe","revision_run","repair_run","optimize_run","physical_compare","forge_run"}
 MAX_METRICS=128
 
 @dataclass(frozen=True)
@@ -181,8 +181,8 @@ def reason(baseline,candidate,*,mode="diagnose",graph=None,archive=None,availabl
             decision={"kind":"experiment","hypothesis":h["id"],"action":h["action"],"cost":h["cost"],"requires_approval":True}
         elif "profile" in available and budget>=2 and mode in ("diagnose","research","compatibility","optimize","evolution") and not any(h["domain"] in ("correctness","build") for h in hypotheses):
             decision={"kind":"experiment","hypothesis":"collect_missing_profile","action":"profile","cost":2,"requires_approval":True}
-        elif mode in ("optimize","evolution") and "optimize_run" in available and budget>=3 and not any(h["domain"] in ("correctness","build") for h in hypotheses):
-            decision={"kind":"experiment","hypothesis":"bounded_optimization","action":"optimize_run","cost":3,"requires_approval":True}
+        elif mode in ("optimize","evolution") and ("optimize_run" in available or "forge_run" in available) and budget>=3 and not any(h["domain"] in ("correctness","build") for h in hypotheses):
+            decision={"kind":"experiment","hypothesis":"bounded_optimization","action":"forge_run" if "forge_run" in available else "optimize_run","cost":3,"requires_approval":True}
         elif hypotheses:
             decision["missing"]=sorted({m for h in hypotheses for m in h["missing"]})
             decision["unavailable_actions"]=sorted({h["action"] for h in hypotheses if h["action"] not in available})

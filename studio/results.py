@@ -6,7 +6,7 @@ from pathlib import Path
 from .model import read_json, load_run, number, visual_parity
 from .native_results import summarize
 
-MODES = ("Optimization", "Benchmark", "Runtime", "Discovery", "Profile", "Import", "Publish", "Comparison", "Repository", "PR Status", "Release", "Artifact", "Legacy native", "Code Intelligence", "Physical Validation", "Cortex")
+MODES = ("Optimization", "Benchmark", "Runtime", "Discovery", "Profile", "Import", "Publish", "Comparison", "Repository", "PR Status", "Release", "Artifact", "Legacy native", "Code Intelligence", "Physical Validation", "Cortex", "Forge")
 
 def save(store, entry):
     root = Path(store)/"dashboard-runs"
@@ -22,7 +22,7 @@ def begin(store, mode, args, project):
     path = arg("--report") or arg("--runtime-record")
     if mode == "Discovery": path = str(Path(arg("--plan-dir"))/"discovery.json")
     if mode == "Import": path = str(Path(arg("--import-dir"))/"import.json")
-    target = project.get("name","") if mode in ("Optimization","Discovery","Profile","Code Intelligence","Physical Validation","Cortex") else ""
+    target = project.get("name","") if mode in ("Optimization","Discovery","Profile","Code Intelligence","Physical Validation","Cortex","Forge") else ""
     if mode == "Import": target = arg("--import-source")
     if mode == "Publish": target = arg("--publish-repository")
     if mode == "Runtime": target = "Replay recording" if "--runtime-record" in args else "Game comparison"
@@ -141,6 +141,11 @@ def details(entry):
         row("Symbol candidates",len(r.get("symbols",{})))
         row("Dependency and call candidates",len(r.get("edges",[])))
         row("Unresolved references",len(r.get("unresolved",[])),note="Not complete semantic resolution")
+    elif mode=="Forge" and r:
+        row("Candidate trials",len(r.get("trials",[])),note="Isolated generated patches")
+        for trial in r.get("trials",[]):
+            row(str(trial.get("id",""))[:12],note=str(trial.get("status","unverified")))
+        row("Reviewable candidates",len(r.get("reviewable",[])),note="Not automatically merged or released")
     elif mode=="Cortex" and r:
         row("Executed experiments",len(r.get("steps",[])),note="Bounded approved adapters only")
         for step in r.get("steps",[]):

@@ -35,6 +35,7 @@ with tempfile.TemporaryDirectory() as td:
     assert w.project["name"]=="Fixture"
     assert w.atlas_button.isEnabled()
     assert w.cortex_button.isEnabled()
+    assert w.forge_button.isEnabled()
     assert w.physical_start.isEnabled()==(os.name=="nt")
     assert w.grab().width()>0
     for name in NAV_ITEMS:
