@@ -93,23 +93,28 @@ def capture_span(csv_path, pid, swap_chain, *, qpc_frequency=None):
     """Elapsed present-event span for the selected stream, not a duration inferred from FPS."""
     chain=int(swap_chain,16)
     times=[]
+    unit=None
     for row in _rows(csv_path,{"processid","swapchainaddress"}):
         if int(row["processid"])!=pid or int(row["swapchainaddress"],16)!=chain:
             continue
         if "qpctime" in row and qpc_frequency is not None:
             if type(qpc_frequency) is not int or qpc_frequency<=0:
                 raise ValueError("Invalid QPC frequency")
+            scale=qpc_frequency
             times.append(int(row["qpctime"]))
         elif "timeinseconds" in row:
             t=float(row["timeinseconds"])
             if not math.isfinite(t):
                 raise ValueError("Invalid ETW timestamp")
+            scale=1
             times.append(t)
         else:
             raise ValueError("ETW capture has no supported timestamp")
+        if unit is not None and unit!=scale: raise ValueError("Mixed capture time units")
+        unit=scale
     if len(times)<2 or any(b<a for a,b in zip(times,times[1:])):
         raise ValueError("Insufficient or unordered capture timestamps")
-    return (times[-1]-times[0])/(qpc_frequency if qpc_frequency is not None else 1)
+    return (times[-1]-times[0])/unit
 
 
 def qpc_frequency():

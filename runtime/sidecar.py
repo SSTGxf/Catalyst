@@ -28,6 +28,25 @@ def stop(proc):
             proc.kill();proc.wait(timeout=5)
 
 
+class StopEvent:
+    """A private manual-reset Windows event for graceful producer trace shutdown."""
+    def __init__(self):
+        import ctypes as c
+        from ctypes import wintypes as w
+        self.k=c.WinDLL("kernel32",use_last_error=True)
+        self.k.CreateEventW.argtypes=[c.c_void_p,w.BOOL,w.BOOL,w.LPCWSTR]
+        self.k.CreateEventW.restype=w.HANDLE
+        self.k.SetEvent.argtypes=[w.HANDLE];self.k.SetEvent.restype=w.BOOL
+        self.k.CloseHandle.argtypes=[w.HANDLE];self.k.CloseHandle.restype=w.BOOL
+        self.name="Local\\Catalyst-"+uuid.uuid4().hex
+        self.handle=self.k.CreateEventW(None,True,False,self.name)
+        if not self.handle: raise OSError(c.get_last_error(),"Cannot create stop event")
+    def signal(self):
+        if not self.k.SetEvent(self.handle): raise OSError("Cannot signal stop event")
+    def close(self):
+        self.k.CloseHandle(self.handle)
+
+
 def run(config,plan,output):
     """Run one locally reviewed pass, not an acceptance decision.
 
@@ -53,11 +72,12 @@ def run(config,plan,output):
         raise ValueError("Sidecar warmup must fit replay warmup")
     root=Path(output).resolve();root.mkdir(parents=True,exist_ok=False)
     trace=root/"producer.csv"; raw=root/"presentmon.csv"
-    game_proc=side_proc=cap=desk=None
+    game_proc=side_proc=cap=desk=event=None
     try:
         game_proc=launch(game,config["game_args"]);desk=Desktop(game_proc.pid);desk.acquire(game_proc)
         wait_until(game_proc,desk,time.monotonic()+plan["startup_seconds"],plan["size"])
         if any(desk.down(k) for k in (*KEYS,1,2)): raise RuntimeError("Release physical controls before replay")
+        if "{stop_event}" in argv: event=StopEvent()
         start=time.monotonic()
         timeline=[(e["t"],0,e) for e in plan["events"]]
         timeline.extend([(plan["warmup_seconds"]-warm,1,None),(plan["warmup_seconds"],2,None)])
@@ -68,6 +88,7 @@ def run(config,plan,output):
             if kind==0: desk.apply(e,plan["size"])
             elif kind==1:
                 tokens={"{hwnd}":str(int(desk.hwnd)),"{trace}":str(trace)}
+                if event: tokens["{stop_event}"]=event.name
                 with (root/"sidecar.log").open("wb") as log:
                     side_proc=subprocess.Popen([str(side),*[tokens.get(a,a) for a in argv]],cwd=side.parent,
                         stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,creationflags=subprocess.CREATE_NO_WINDOW)
@@ -86,7 +107,16 @@ def run(config,plan,output):
             wait_until(game_proc,desk,time.monotonic()+.05,plan["size"])
         if cap.returncode or side_proc.poll() is not None:
             raise RuntimeError("Capture or sidecar failed")
-        # Trace must be readable while sidecar is live; partial/unflushed trace blocks proof.
+        # Finish and freeze the producer trace before correlation and hashing.
+        graceful=False
+        if event:
+            event.signal()
+            try:
+                graceful=side_proc.wait(timeout=15)==0
+            except subprocess.TimeoutExpired:
+                stop(side_proc)
+        else:
+            stop(side_proc)
         result={"status":"measured","game":analyze(raw,game_proc.pid),
                 "sidecar":correlate(raw,trace,side_proc.pid,content=Path(str(trace)+".content.csv")),
                 "limitations":["Single pass; repeatability and adapter selection not verified.",
@@ -97,6 +127,9 @@ def run(config,plan,output):
         # A short burst of successful frames cannot stand in for a full timed workload.
         seconds=plan["seconds"]-plan["warmup_seconds"]
         result["capture_seconds"]=seconds
+        result["graceful_stop"]=graceful
+        if not graceful:
+            result.update(status="unverified",reason="Producer trace not finalized by a successful graceful stop")
         frequency=qpc_frequency()
         if result["status"]=="measured":
             for key, evidence in (("game",result["game"]),("sidecar",result["sidecar"]["display"])):
@@ -110,5 +143,14 @@ def run(config,plan,output):
             result["artifacts"]["producer.csv.content.csv"]=file_sha(root/"producer.csv.content.csv")
         return result
     finally:
-        stop(cap);stop(side_proc)
-        if game_proc is not None: cleanup(game_proc,desk)
+        try:
+            stop(cap)
+            if side_proc is not None and side_proc.poll() is None and event:
+                try:
+                    event.signal()
+                    side_proc.wait(timeout=5)
+                except (OSError,subprocess.TimeoutExpired): pass
+            stop(side_proc)
+        finally:
+            if event: event.close()
+            if game_proc is not None: cleanup(game_proc,desk)

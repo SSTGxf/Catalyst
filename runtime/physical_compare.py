@@ -26,6 +26,8 @@ def configure(config, plan):
         raise ValueError("Invalid sidecar configuration")
     if any(b[k]!=c[k] for k in required-{"sidecar","sidecar_sha256"}):
         raise ValueError("Only sidecar executable may change in a matched revision comparison")
+    if not isinstance(b["sidecar_args"],list) or "{stop_event}" not in b["sidecar_args"]:
+        raise ValueError("Physical comparisons require a graceful producer stop event")
     if b["sidecar_sha256"]==c["sidecar_sha256"]:
         raise ValueError("Baseline and candidate binaries must differ")
     for key in ("captures","confirmation_captures"):
@@ -115,7 +117,9 @@ def compare(config, plan, output):
         _write(root/"summary.json",report)
         return report
     def inventory_check():
-        if inventory()!=first: raise RuntimeError("GPU inventory changed during comparison")
+        def signature(value):
+            return value.get("status"), sorted(json.dumps(d,sort_keys=True) for d in value.get("devices",[]))
+        if signature(inventory())!=signature(first): raise RuntimeError("GPU inventory changed during comparison")
     def phase(name,count):
         pairs=[]
         for i in range(count):
