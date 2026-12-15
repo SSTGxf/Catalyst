@@ -182,7 +182,7 @@ def execute(spec,approved,output,archive_path,stop_file=None):
         if sha!=scope(doc)["revision"]: raise ValueError("Pinned revision unavailable")
     root.mkdir(parents=True,exist_ok=False)
     save(root/"approved.json",spec)
-    graph=index(source,scope(c)["revision"])
+    graph=index(source,scope(c)["revision"],archive_path)
     save(root/"atlas.json",graph)
     archive=Archive(archive_path);remaining=dict(spec["jobs"]);budget=spec["budget"];start=time.monotonic()
     report={"status":"completed","steps":[],"scope":scope(c),"limitations":["Wall budget and cancellation are cooperative between experiments, not a hard preemption guarantee.",
@@ -216,6 +216,10 @@ def execute(spec,approved,output,archive_path,stop_file=None):
                     # ordinary optimization merely because its adapter is available.
                     remaining.pop("optimize_run",None)
                     remaining.pop("forge_run",None)
+            elif action=="native_collect" and result.get("graph_sha256"):
+                from .atlas_native import attach
+                attach(graph,source,folder/"collection")
+                save(folder/"atlas-enriched.json",graph)
             elif action=="physical_compare":
                 normalized=evidence_from_physical(result,b,c)
                 if normalized: b,c=normalized

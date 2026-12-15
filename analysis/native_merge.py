@@ -28,7 +28,7 @@ def merge(paths):
             ident=key if symbol["compiler_identity"] and not symbol.get("internal_linkage") else unit+":"+key
             remap[key]=ident
             record=symbols.setdefault(ident,{"name":symbol["name"],"compiler_identity":symbol["compiler_identity"],"declarations":[]})
-            record["declarations"].append({"unit":unit,"file":symbol["file"],"line":symbol["line"],"end":symbol.get("end"),"kind":symbol["kind"],"internal_linkage":symbol.get("internal_linkage",False)})
+            record["declarations"].append({"unit":unit,"file":symbol["file"],"line":symbol["line"],"end":symbol.get("end"),"offset":symbol.get("offset"),"end_offset":symbol.get("end_offset"),"kind":symbol["kind"],"internal_linkage":symbol.get("internal_linkage",False)})
         for e in graph["edges"]:
             edges.append({**e,"from":remap[e["from"]],"to":remap[e["to"]],"unit":unit})
         for e in graph.get("events",[]):

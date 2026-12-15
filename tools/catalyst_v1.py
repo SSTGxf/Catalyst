@@ -22,8 +22,9 @@ def main(argv=None):
     a=sub.add_parser("forge-run");a.add_argument("spec");a.add_argument("output");a.add_argument("--approve-sha256",required=True);a.add_argument("--stop-file")
     a=sub.add_parser("optimize-plan");a.add_argument("repo");a.add_argument("revision");a.add_argument("config");a.add_argument("--project",required=True);a.add_argument("--environment",required=True)
     a=sub.add_parser("optimize-run");a.add_argument("plan");a.add_argument("output");a.add_argument("archive");a.add_argument("--approve-sha256",required=True);a.add_argument("--stop-file")
-    a=sub.add_parser("index");a.add_argument("repo");a.add_argument("--revision",default="HEAD");a.add_argument("--cache")
+    a=sub.add_parser("index");a.add_argument("repo");a.add_argument("--revision",default="HEAD");a.add_argument("--cache");a.add_argument("--native-collection")
     a=sub.add_parser("native-collect");a.add_argument("config");a.add_argument("output");a.add_argument("--approve-sha256",required=True)
+    a=sub.add_parser("shader-ir");a.add_argument("disassembly")
     a=sub.add_parser("llvm-graph");a.add_argument("ir")
     a=sub.add_parser("native-ast");a.add_argument("ast")
     a=sub.add_parser("native-merge");a.add_argument("asts",nargs="+")
@@ -75,12 +76,15 @@ def main(argv=None):
         result=execute(document.get("plan",document),args.approve_sha256,args.output,args.archive,args.stop_file)
     elif args.command=="index":
         from analysis.atlas import index
-        result=index(args.repo,args.revision,args.cache)
+        result=index(args.repo,args.revision,args.cache,args.native_collection)
     elif args.command=="native-collect":
         from analysis.native_collect import collect
         raw=Path(args.config).read_bytes()
         if len(raw)>1024*1024 or hashlib.sha256(raw).hexdigest()!=args.approve_sha256: raise ValueError("Native collection approval mismatch")
         result=collect(json.loads(raw),args.output)
+    elif args.command=="shader-ir":
+        from analysis.atlas_shader import spirv
+        result=spirv(args.disassembly)
     elif args.command=="llvm-graph":
         from analysis.llvm_graph import parse
         result=parse(args.ir)

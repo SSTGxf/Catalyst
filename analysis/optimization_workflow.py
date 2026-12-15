@@ -84,7 +84,7 @@ def execute(plan,approved,output,archive_path,stop_file=None):
     if manifest.get("history"):
         raise ValueError("Workflow manages its own local evidence history")
     validate_plan(source,plan["revision"],config_path,manifest_path)
-    graph=index(source,plan["revision"])
+    graph=index(source,plan["revision"],archive_path)
     save(root/"atlas.json",graph)
     scope={"project":plan["project"],"revision":plan["revision"],"environment":plan["environment"],
            "workload":hashlib.sha256(canonical(cfg)).hexdigest()}

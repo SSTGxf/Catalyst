@@ -21,7 +21,7 @@ def import_ast(path):
             return
         kind = node.get("kind")
         loc = node.get("loc", {})
-        file = loc.get("file", file)
+        file = loc.get("file", file) if not any(k in loc for k in ("spellingLoc","expansionLoc","includedFrom")) else None
         internal = internal or (kind=="NamespaceDecl" and not node.get("name"))
         if kind in FUNCTIONS:
             identity = node.get("id")
@@ -29,7 +29,7 @@ def import_ast(path):
             if isinstance(key, str) and isinstance(identity, str):
                 declarations[identity] = key
                 symbols.setdefault(key, {"name": node.get("name"), "file": file,
-                                        "line": loc.get("line"), "end": node.get("range",{}).get("end",{}).get("line"), "kind": kind,
+                                        "line": loc.get("line"), "offset":loc.get("offset"), "end_offset":node.get("range",{}).get("end",{}).get("offset"), "end": node.get("range",{}).get("end",{}).get("line"), "kind": kind,
                                         "internal_linkage": internal or node.get("storageClass")=="static" and kind=="FunctionDecl",
                                         "compiler_identity": bool(node.get("mangledName"))})
                 owner = key

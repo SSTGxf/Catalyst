@@ -6,7 +6,7 @@ import sys
 from contextlib import closing
 from pathlib import Path
 
-VERSION="atlas-file-v2:"+str(sys.version_info[:2])
+VERSION="atlas-file-v3:"+str(sys.version_info[:2])
 MAX_BYTES=8*1024*1024
 
 class FileCache:

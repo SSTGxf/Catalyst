@@ -1508,7 +1508,7 @@ class Studio(QMainWindow):
         try:
             folder.mkdir(parents=True)
             report=folder/"report.json"
-            self.launch("Code Intelligence",["--v1","index",self.project["repo"],"--revision",self.baseline_input.text() or "HEAD","--report",str(report)])
+            self.launch("Code Intelligence",["--v1","index",self.project["repo"],"--revision",self.baseline_input.text() or "HEAD","--cache",str(self.store/"atlas-cache.sqlite"),"--report",str(report)])
         except (OSError,ValueError) as exc: self.log.appendPlainText(str(exc))
 
     def run_physical(self):
