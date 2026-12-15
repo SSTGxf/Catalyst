@@ -1,0 +1,100 @@
+"""Foreground replay with a locally approved sidecar and PID-scoped display capture."""
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+import time
+import uuid
+from .session import launch, cleanup, wait_until, executable
+from .plan import validate, KEYS
+from .windows import Desktop
+from profiling.gpu.display import analyze
+from profiling.gpu.frame_identity import correlate
+
+
+def file_sha(path):
+    with Path(path).open("rb") as stream:
+        h=hashlib.sha256()
+        for block in iter(lambda:stream.read(1024*1024),b""):
+            h.update(block)
+        return h.hexdigest()
+
+
+def stop(proc):
+    if proc is not None and proc.poll() is None:
+        proc.terminate()
+        try: proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill();proc.wait(timeout=5)
+
+
+def run(config,plan,output):
+    """Run one locally reviewed pass, not an acceptance decision.
+
+    Sidecar placeholders are whole argv tokens. Only root processes are managed.
+    Input replay and capture require a dedicated unlocked Windows desktop.
+    """
+    if os.name!="nt": raise RuntimeError("Physical replay requires Windows")
+    validate(plan)
+    if set(config)!={"game","game_args","game_sha256","sidecar","sidecar_args","sidecar_sha256","presentmon","presentmon_sha256","sidecar_warmup"}:
+        raise ValueError("Invalid sidecar configuration")
+    game=executable(config["game"]); side=executable(config["sidecar"]); pm=executable(config["presentmon"])
+    if len({game.name.casefold(),side.name.casefold(),pm.name.casefold()})!=3:
+        raise ValueError("Game, sidecar and PresentMon must have distinct executable names")
+    for p,k in ((game,"game_sha256"),(side,"sidecar_sha256"),(pm,"presentmon_sha256")):
+        if file_sha(p)!=config[k]: raise ValueError("Executable identity changed: "+p.name)
+    argv=config["sidecar_args"]
+    if not isinstance(argv,list) or any(not isinstance(a,str) or "\0" in a for a in argv):
+        raise ValueError("Invalid sidecar argv")
+    if not {"{hwnd}","{trace}"}<=set(argv):
+        raise ValueError("Sidecar requires window and trace placeholders")
+    warm=config["sidecar_warmup"]
+    if type(warm) is not int or not 1<=warm<=plan["warmup_seconds"]:
+        raise ValueError("Sidecar warmup must fit replay warmup")
+    root=Path(output).resolve();root.mkdir(parents=True,exist_ok=False)
+    trace=root/"producer.csv"; raw=root/"presentmon.csv"
+    game_proc=side_proc=cap=desk=None
+    try:
+        game_proc=launch(game,config["game_args"]);desk=Desktop(game_proc.pid);desk.acquire(game_proc)
+        wait_until(game_proc,desk,time.monotonic()+plan["startup_seconds"],plan["size"])
+        if any(desk.down(k) for k in (*KEYS,1,2)): raise RuntimeError("Release physical controls before replay")
+        start=time.monotonic()
+        timeline=[(e["t"],0,e) for e in plan["events"]]
+        timeline.extend([(plan["warmup_seconds"]-warm,1,None),(plan["warmup_seconds"],2,None)])
+        for t,kind,e in sorted(timeline,key=lambda x:(x[0],x[1])):
+            wait_until(game_proc,desk,start+t,plan["size"])
+            if side_proc is not None and side_proc.poll() is not None: raise RuntimeError("Sidecar exited early")
+            if time.monotonic()-start-t>.25: raise RuntimeError("Replay missed checkpoint")
+            if kind==0: desk.apply(e,plan["size"])
+            elif kind==1:
+                tokens={"{hwnd}":str(int(desk.hwnd)),"{trace}":str(trace)}
+                with (root/"sidecar.log").open("wb") as log:
+                    side_proc=subprocess.Popen([str(side),*[tokens.get(a,a) for a in argv]],cwd=side.parent,
+                        stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,creationflags=subprocess.CREATE_NO_WINDOW)
+            else:
+                with (root/"presentmon.log").open("wb") as log:
+                    cap=subprocess.Popen([str(pm),"--process_name",game.name,"--process_name",side.name,
+                        "--output_file",str(raw),"--session_name","Catalyst-"+uuid.uuid4().hex,
+                        "--v1_metrics","--qpc_time","--timed",str(plan["seconds"]-plan["warmup_seconds"]),
+                        "--terminate_after_timed","--no_console_stats"],stdin=subprocess.DEVNULL,stdout=log,
+                        stderr=subprocess.STDOUT,creationflags=subprocess.CREATE_NO_WINDOW)
+        wait_until(game_proc,desk,start+plan["seconds"],plan["size"])
+        deadline=time.monotonic()+15
+        while cap.poll() is None:
+            if time.monotonic()>deadline: raise RuntimeError("PresentMon timeout")
+            if side_proc.poll() is not None: raise RuntimeError("Sidecar exited during capture")
+            wait_until(game_proc,desk,time.monotonic()+.05,plan["size"])
+        if cap.returncode or side_proc.poll() is not None:
+            raise RuntimeError("Capture or sidecar failed")
+        # Trace must be readable while sidecar is live; partial/unflushed trace blocks proof.
+        result={"status":"measured","game":analyze(raw,game_proc.pid),
+                "sidecar":correlate(raw,trace,side_proc.pid,content=Path(str(trace)+".content.csv")),
+                "limitations":["Single pass; repeatability and adapter selection not verified.",
+                               "Root-process cleanup only; do not use launchers or shared desktops.",
+                               "Game replay and sidecar focus require physical qualification."]}
+        if result["game"]["status"]!="measured" or result["sidecar"]["status"]!="measured":
+            result["status"]="unverified"
+        return result
+    finally:
+        stop(cap);stop(side_proc)
+        if game_proc is not None: cleanup(game_proc,desk)
