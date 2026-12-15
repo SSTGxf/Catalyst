@@ -52,6 +52,11 @@ def typed_edits(path,raw,ast,main_path):
         if last_file!=main or fn.get("kind")!="FunctionDecl" or not _loc(loc) or not _bounds(fn,text):
             continue
         if not any(c.get("kind")=="CompoundStmt" for c in fn.get("inner",[])): continue
+        from .native_allocation import reserve_edit
+        allocation=reserve_edit(path,text,fn,_bounds(fn,text))
+        if allocation is not None:
+            key=allocation.start
+            edits[key]=allocation if key not in edits else None
         stack=list(fn.get("inner",[]))
         while stack:
             n=stack.pop()
@@ -112,6 +117,6 @@ def propose(spec,output,max_candidates):
                                    "compiler_sha256":report["compiler_sha256"],"ast_sha256":row["ast_sha256"],
                                    "status":"hypothesis","required_validation":["build","correctness","matched_runtime","independent_confirmation"]})
     return {"current":sha,"candidates":candidates,"excluded":excluded,"compiler_collection":report,
-            "limitations":["Only main-file unsigned scalar strength reduction is implemented in compiler context.",
+            "limitations":["Compiler context supports main-file unsigned scalar strength reduction and a canonical append-only vector reserve hypothesis.",
                            "Compiler optimization may already perform these rewrites; measured gains are required.",
                            "Generated dependencies, arbitrary native source transformations require separate qualification."]}
