@@ -181,7 +181,11 @@ def execute(spec,approved,output,archive_path,stop_file=None):
             if action=="profile":
                 normalized=evidence_from_report(result,b,c)
                 if normalized: b,c=normalized
-                else: row["status"]="unverified"
+                else:
+                    row["status"]="unverified"
+                    # An unsuccessful correctness check must not be followed by
+                    # ordinary optimization merely because its adapter is available.
+                    remaining.pop("optimize_run",None)
             elif action=="physical_compare":
                 record(archive,scope(c),hyp,result)
             elif action=="revision_run" and result.get("status")=="classified":
@@ -190,6 +194,8 @@ def execute(spec,approved,output,archive_path,stop_file=None):
             row.update(status="unverified",reason=str(exc)[-2048:])
             archive.store(scope(c),"failure",{"action":action,"reason":row["reason"]})
         save(root/f"step-{step:02}-receipt.json",row)
+        if row["status"]=="unverified" and action=="profile":
+            remaining.pop("optimize_run",None)
     report["budget_remaining"]=budget
     report["elapsed_seconds"]=time.monotonic()-start
     save(root/"summary.json",report)

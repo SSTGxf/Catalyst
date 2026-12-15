@@ -172,9 +172,14 @@ def reason(baseline,candidate,*,mode="diagnose",graph=None,archive=None,availabl
             eligible=[h for h in eligible if h["action"] in ("revision_run","repair_run")]
         elif mode=="compatibility":
             eligible=[h for h in eligible if h["domain"] in ("hardware","gpu","memory","presentation","synchronization")]
+        # A supported functional failure takes priority over timing hypotheses.
+        functional=[h for h in eligible if h["domain"] in ("correctness","build")]
+        if functional: eligible=functional
         if eligible:
             h=eligible[0]
             decision={"kind":"experiment","hypothesis":h["id"],"action":h["action"],"cost":h["cost"],"requires_approval":True}
+        elif "profile" in available and budget>=2 and mode in ("diagnose","research","compatibility","optimize","evolution") and not any(h["domain"] in ("correctness","build") for h in hypotheses):
+            decision={"kind":"experiment","hypothesis":"collect_missing_profile","action":"profile","cost":2,"requires_approval":True}
         elif mode in ("optimize","evolution") and "optimize_run" in available and budget>=3 and not any(h["domain"] in ("correctness","build") for h in hypotheses):
             decision={"kind":"experiment","hypothesis":"bounded_optimization","action":"optimize_run","cost":3,"requires_approval":True}
         elif hypotheses:

@@ -1,11 +1,11 @@
-import hashlib
+import json
 import tempfile
 import subprocess
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 from analysis.cortex_session import execute,digest,evidence_from_report
-from analysis.functional_history import classify
+from analysis.functional_history import classify,execute as functional_execute
 
 def doc(rev,wall):
     return {"scope":{"project":"fixture","environment":"local","workload":"work","revision":rev},"metrics":{"wall_ms":[wall]*5}}
@@ -47,3 +47,25 @@ class CortexSessionTests(unittest.TestCase):
         self.assertEqual(classify({"failure":row},sig),"bad")
         self.assertEqual(classify({"failure":dict(row,revision="baseline")},sig),"unverified")
         self.assertEqual(classify({"failure":dict(row,error_type="TimeoutExpired")},sig),"unverified")
+
+    def test_real_functional_regression_history(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);repo=root/"repo";repo.mkdir()
+            def git(*args):
+                return subprocess.run(["git","-C",str(repo),*args],check=True,capture_output=True).stdout.decode().strip()
+            git("init");git("config","user.email","fixture@example.invalid");git("config","user.name","Fixture")
+            script=repo/"app.py"
+            script.write_text("print(1)\n")
+            git("add",".");git("commit","-m","good");good=git("rev-parse","HEAD")
+            script.write_text("import sys\nif '--check' in sys.argv: raise RuntimeError('EXPECTED_FAILURE')\nprint(1)\n")
+            git("add",".");git("commit","-m","bad");bad=git("rev-parse","HEAD")
+            cfg=root/"config.json"
+            cfg.write_text(json.dumps({"test":[["{python}","app.py","--check"]],"benchmark":["{python}","app.py"],
+                           "samples":3,"warmups":0,"timeout_seconds":30,
+                           "validation":[{"name":"output","kind":"exact","command":["{python}","app.py"]}]}))
+            spec={"good":good,"bad":bad,"max_revisions":2,"max_wall_seconds":120,
+                  "signature":{"stage":"test","contains":"EXPECTED_FAILURE"}}
+            result=functional_execute(repo,spec,cfg,root/"history")
+            self.assertEqual(result["status"],"classified",result)
+            self.assertEqual(result["classifications"],{good:"good",bad:"bad"})
+            self.assertEqual(git("rev-parse","HEAD"),bad)

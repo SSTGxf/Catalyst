@@ -981,6 +981,7 @@ class Studio(QMainWindow):
         discovery.addWidget(self.use_saved_config)
         self.discovery_button=action(discovery,"Auto-configure / rescan project",self.discover)
         self.atlas_button=action(discovery,"Index committed source (Atlas preview)",self.run_atlas)
+        self.cortex_button=action(discovery,"Review and run Cortex session",self.run_cortex)
         self.review_button=action(discovery,"Review and save proposed configuration",self.review_configuration)
         self.workload_button=action(discovery,"Edit workload commands (no JSON required)",self.edit_workload)
         self.profile_button=action(discovery,"Measure and profile reviewed baseline",self.profile_baseline)
@@ -1167,6 +1168,7 @@ class Studio(QMainWindow):
         self.car_compare.setEnabled(not busy and not self.queue_running and os.name=="nt")
         self.physical_start.setEnabled(not busy and not self.queue_running and os.name=="nt")
         self.atlas_button.setEnabled(bool(self.project) and not busy and not self.queue_running)
+        self.cortex_button.setEnabled(bool(self.project) and not busy and not self.queue_running)
         self.edit_button.setEnabled(bool(self.project) and not busy and not self.queue_running)
         self.open_button.setEnabled(bool(self.project) and not busy and not self.queue_running)
         self.source_button.setEnabled(bool(self.project) and not busy and not self.queue_running)
@@ -1185,7 +1187,8 @@ class Studio(QMainWindow):
         self.profile_button.setEnabled(bool(self.project and self.project.get("config")) and not busy and not self.queue_running)
         self.use_profile.setEnabled(bool(self.project and self.project.get("profile_report")) and not busy)
         self.resume_button.setEnabled(bool(self.folder and (self.folder/"patches"/"recovery-state.json").is_file() and (self.folder/"run.json").is_file()) and not busy and not self.queue_running)
-        self.stop_button.setEnabled(busy and not self.pending_launch and self.mode=="Optimization" and self.folder is not None and not (self.folder/"stop.request").exists())
+        stop_path=(self.folder/"stop.request") if self.mode=="Optimization" and self.folder is not None else getattr(self,"cortex_stop",None) if self.mode=="Cortex" else None
+        self.stop_button.setEnabled(busy and not self.pending_launch and stop_path is not None and not stop_path.exists())
         self.export_patch_button.setEnabled(bool(self.run_data.get("completed")) and not busy)
         self.publish_button.setEnabled(bool(self.run_data.get("completed") and self.project and
             self.project.get("source_kind")=="github" and self.project.get("github_branch") and self.project.get("github_auth")) and not busy and not self.queue_running)
@@ -1435,6 +1438,38 @@ class Studio(QMainWindow):
             self.launch("Runtime",["--runtime-compare",str(config),"--report",str(report)])
         except (OSError,ValueError) as exc: self.car_result.setPlainText(str(exc))
 
+    def run_cortex(self):
+        if self.mode or self.queue_running or not self.project: return
+        try:
+            from analysis.cortex_session import validate,digest
+            name=QFileDialog.getOpenFileName(self,"Select reviewed Cortex session plan",filter="JSON (*.json)")[0]
+            if not name: return
+            path=Path(name)
+            if path.stat().st_size>2*1024*1024: raise ValueError("Session plan exceeds size limit")
+            spec=validate(json.loads(path.read_text(encoding="utf-8")))
+            if Path(spec["repo"]).resolve()!=Path(self.project["repo"]).resolve():
+                raise ValueError("Session repository must match the selected project")
+            if "physical_compare" in spec["jobs"] and os.name!="nt":
+                raise ValueError("Physical comparison requires Windows")
+            approval=digest(spec)
+            dialog=QDialog(self);dialog.setWindowTitle("Review Cortex execution")
+            dialog.resize(840,640);layout=QVBoxLayout(dialog)
+            warning=label("Cortex will run only the included approved experiment adapters. Trusted build/test commands execute with your permissions. Stop is cooperative between experiments. No automatic merge or publication.")
+            warning.setWordWrap(True);layout.addWidget(warning)
+            view=QPlainTextEdit();view.setReadOnly(True);view.setPlainText(json.dumps(spec,indent=2));layout.addWidget(view,1)
+            hash_label=label("Approval SHA-256: "+approval);hash_label.setWordWrap(True);layout.addWidget(hash_label)
+            buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel)
+            buttons.accepted.connect(dialog.accept);buttons.rejected.connect(dialog.reject);layout.addWidget(buttons)
+            if dialog.exec()!=QDialog.DialogCode.Accepted: return
+            if "physical_compare" in spec["jobs"] and not self.runtime_consent(): return
+            folder=self.store/"cortex"/uuid.uuid4().hex;folder.mkdir(parents=True)
+            snapshot=folder/"plan.json";snapshot.write_text(json.dumps(spec),encoding="utf-8")
+            self.cortex_stop=folder/"stop.request";report=folder/"report.json"
+            self.launch("Cortex",["--v1","cortex-run",str(snapshot),str(folder/"evidence"),str(self.store/"cortex-memory.sqlite"),
+                                  "--approve-sha256",approval,"--stop-file",str(self.cortex_stop),"--report",str(report)])
+        except (OSError,ValueError,RuntimeError,TypeError) as exc:
+            QMessageBox.warning(self,"Cortex plan not started",str(exc))
+
     def run_atlas(self):
         if self.mode or self.queue_running or not self.project: return
         folder=self.store/"atlas"/uuid.uuid4().hex
@@ -1608,6 +1643,13 @@ class Studio(QMainWindow):
             QMessageBox.warning(self,"Configuration not saved",str(exc))
 
     def request_stop(self):
+        if self.mode=="Cortex" and getattr(self,"cortex_stop",None):
+            try: self.cortex_stop.touch()
+            except OSError as exc:
+                QMessageBox.warning(self,"Stop request failed",str(exc));return
+            self.status.setText("● Stop requested — finishing current Cortex experiment")
+            self.refresh_page_state()
+            return
         if self.mode=="Optimization" and self.folder:
             self.queue_running=False
             try: (self.folder/"stop.request").touch()
