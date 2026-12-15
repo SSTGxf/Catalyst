@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from analysis.native_collect import collect,validate,file_hash
+from analysis.atlas import index
 
 class NativeCollectionTests(unittest.TestCase):
     def test_reject_unapproved_driver_flags(self):
@@ -30,3 +31,11 @@ class NativeCollectionTests(unittest.TestCase):
             report=collect(s,root/"out")
             self.assertEqual(report["status"],"collected",report)
             self.assertTrue((root/"out"/"native-graph.json").is_file())
+            graph=index(repo,sha,root/"atlas.sqlite",root/"out")
+            mapped=[s for s in graph["symbols"].values() if s["kind"]=="compiler_declaration_candidate"]
+            self.assertTrue(any(s["name"]=="f" and s["file"]=="a.c" and s["line"]==1 for s in mapped),graph)
+            self.assertEqual(graph["native"]["mapped_identities"],1)
+            ir=root/"out"/"unit-000"/"module.ll"
+            ir.write_bytes(ir.read_bytes()+b"\n; tampered\n")
+            with self.assertRaisesRegex(ValueError,"artifact integrity"):
+                index(repo,sha,root/"atlas.sqlite",root/"out")
