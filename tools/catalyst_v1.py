@@ -35,6 +35,7 @@ def main(argv=None):
     a=sub.add_parser("line-probe");a.add_argument("repo");a.add_argument("revision");a.add_argument("script");a.add_argument("--args",default="[]");a.add_argument("--timeout",type=int,default=60);a.add_argument("--approve-sha256",required=True)
     a=sub.add_parser("feedback-record");a.add_argument("database");a.add_argument("scope");a.add_argument("hypothesis");a.add_argument("evidence")
     a=sub.add_parser("feedback-rank");a.add_argument("database");a.add_argument("scope");a.add_argument("baseline");a.add_argument("candidate")
+    a=sub.add_parser("cortex-run");a.add_argument("plan");a.add_argument("output");a.add_argument("archive");a.add_argument("--approve-sha256",required=True);a.add_argument("--stop-file")
     a=sub.add_parser("cortex-reason");a.add_argument("baseline");a.add_argument("candidate");a.add_argument("--mode",default="diagnose");a.add_argument("--graph");a.add_argument("--archive");a.add_argument("--available",nargs="*",default=[]);a.add_argument("--budget",type=int,default=12)
     a=sub.add_parser("cortex-effect");a.add_argument("before");a.add_argument("after");a.add_argument("hypothesis")
     a=sub.add_parser("diagnose");a.add_argument("baseline");a.add_argument("candidate")
@@ -117,6 +118,9 @@ def main(argv=None):
         from analysis.feedback import record,rank
         archive=Archive(args.database);scope=read(args.scope)
         result={"digest":record(archive,scope,args.hypothesis,read(args.evidence))} if args.command=="feedback-record" else rank(archive,scope,read(args.baseline),read(args.candidate))
+    elif args.command=="cortex-run":
+        from analysis.cortex_session import execute
+        result=execute(read(args.plan),args.approve_sha256,args.output,args.archive,args.stop_file)
     elif args.command=="cortex-reason":
         from analysis.cortex_engine import reason
         from analysis.archive import Archive
