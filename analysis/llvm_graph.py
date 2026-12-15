@@ -24,7 +24,7 @@ DIRECT=re.compile(r'@('+ID+r')\s*\(')
 def pointer_inputs(op,body):
     ptrs=POINTER.findall(body)
     if op in ("getelementptr","bitcast","addrspacecast"): return ptrs[:1]
-    if op=="select": return ptrs
+    if op=="select": return ptrs if len(ptrs)==2 else []
     if op=="phi" and re.match(r'phi\s+ptr\b',body):
         return re.findall(r'\[\s*%('+ID+r')\s*,',body)
     return []
