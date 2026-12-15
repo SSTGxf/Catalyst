@@ -19,6 +19,7 @@ def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
     sub=p.add_subparsers(dest="command",required=True)
     a=sub.add_parser("index");a.add_argument("repo");a.add_argument("--revision",default="HEAD")
+    a=sub.add_parser("native-collect");a.add_argument("config");a.add_argument("output");a.add_argument("--approve-sha256",required=True)
     a=sub.add_parser("llvm-graph");a.add_argument("ir")
     a=sub.add_parser("native-ast");a.add_argument("ast")
     a=sub.add_parser("native-merge");a.add_argument("asts",nargs="+")
@@ -54,6 +55,11 @@ def main(argv=None):
     if args.command=="index":
         from analysis.atlas import index
         result=index(args.repo,args.revision)
+    elif args.command=="native-collect":
+        from analysis.native_collect import collect
+        raw=Path(args.config).read_bytes()
+        if len(raw)>1024*1024 or hashlib.sha256(raw).hexdigest()!=args.approve_sha256: raise ValueError("Native collection approval mismatch")
+        result=collect(json.loads(raw),args.output)
     elif args.command=="llvm-graph":
         from analysis.llvm_graph import parse
         result=parse(args.ir)

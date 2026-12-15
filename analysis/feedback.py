@@ -1,6 +1,6 @@
 """Use measured historical experiment outcomes to prioritize, never authorize, hypotheses."""
-import math
-from .archive import Archive
+import hashlib
+from .archive import Archive,canonical
 from .cortex import plan
 
 
@@ -13,7 +13,7 @@ def record(archive,scope,hypothesis,report):
     paired=(len(phases)==2 and [x.get("name") for x in phases]==["initial","confirmation"] and
             all(x.get("status")=="passed" and x.get("checks") for x in phases))
     outcome="confirmed_display_signal" if status=="review_required" and paired else "rejected" if status=="failed" else "unknown"
-    return archive.store(scope,"strategy",{"hypothesis":hypothesis,"outcome":outcome})
+    return archive.store(scope,"strategy",{"hypothesis":hypothesis,"outcome":outcome,"report_sha256":hashlib.sha256(canonical(report)).hexdigest()})
 
 
 def rank(archive,scope,baseline,candidate):
