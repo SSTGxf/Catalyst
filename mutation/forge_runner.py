@@ -82,6 +82,10 @@ def prepare(spec,native_output=None):
             path=arg.replace("\\","/")
             if path.startswith("./"): path=path[2:]
             if path in entries: protected.add(path)
+    if reference is not None:
+        _,old_entries,_=tree(spec["repo"],reference)
+        if any(path not in old_entries or old_entries[path][0]!=entries[path][0] for path in protected):
+            raise ValueError("Known-good and current validation harness blobs must match")
     allowed=[]
     for candidate in plan["candidates"]:
         overlap=sorted(set(candidate["expected_blobs"])&protected)

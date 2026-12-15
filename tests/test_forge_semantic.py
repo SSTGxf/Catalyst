@@ -31,3 +31,13 @@ class SemanticTests(unittest.TestCase):
         self.assertEqual(len(v),1)
         self.assertIn(b"x << 3u",v[0].replacement)
         self.assertEqual(list(generate("a.cpp",b"int f(int x) { return x * 8u; }\n",["cpp_auto_unsigned_mul_pow2"])),[])
+
+    def test_immutable_tuple_membership_copy_elimination(self):
+        src=b"def f(x,values):\n    return x in list(values)\n"
+        variants=list(generate("work.py",src,["python_auto_copy_membership"]))
+        self.assertEqual(len(variants),1)
+        ns={};exec(variants[0].replacement,ns)
+        for values,expected in (((),False),((1,2,3),True),([1,2,3],True),(iter([1,2,3]),True),((1,3),False)):
+            self.assertEqual(ns["f"](2,values),expected)
+        ns["list"]=lambda xs:[42]
+        self.assertTrue(ns["f"](42,(1,2)))

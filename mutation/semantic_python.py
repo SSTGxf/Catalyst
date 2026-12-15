@@ -41,3 +41,31 @@ def sites(path,text,Edit):
         # Use the verified builtin, not a potentially shadowed global.
         code[2]=code[2].replace("max(","_forge_b.max(")
         yield Edit(path,RULE+"_formula",i+1,i,i,tuple(code))
+
+COPY_RULE="python_auto_copy_membership"
+
+def copy_membership_sites(path,text,Edit):
+    try: root=ast.parse(text)
+    except (SyntaxError,ValueError,RecursionError): return
+    lines=text.splitlines(keepends=True)
+    for fn in root.body:
+        if not isinstance(fn,ast.FunctionDef) or fn.decorator_list or len(fn.body)!=1: continue
+        a=fn.args
+        if a.posonlyargs or a.kwonlyargs or a.vararg or a.kwarg or a.defaults: continue
+        names=[v.arg for v in a.args]
+        if len(names)!=2 or set(names)&{"list","tuple","_forge_b"}: continue
+        needle,items=names
+        ret=fn.body[0]
+        if not isinstance(ret,ast.Return) or ret.lineno<=fn.lineno or ret.end_lineno!=ret.lineno: continue
+        i=ret.lineno-1
+        m=re.fullmatch(r"([ ]+)return "+re.escape(needle)+r" in (list|tuple)\("+re.escape(items)+r"\)[ \t]*(\r?\n)?",lines[i])
+        if not m: continue
+        # Restrict to exact immutable tuple source. Mutable containers and
+        # custom iterables fall back. Membership order and element comparison
+        # are preserved; allocation failure timing can differ.
+        indent,ctor,e=m[1],m[2],m[3] or "\n"
+        if ctor!="list": continue
+        code=[f"{indent}import builtins as _forge_b{e}",
+              f"{indent}if list is _forge_b.list and _forge_b.type({items}) is _forge_b.tuple:{e}",
+              f"{indent}    return {needle} in {items}{e}"]
+        yield Edit(path,COPY_RULE+"_elide",i+1,i,i,tuple(code))

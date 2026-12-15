@@ -77,6 +77,11 @@ def execute_candidates(repo,cfg,policy,plan,output,max_wall_seconds,stop_file=No
         current=plan["current"]
         anchor=None
         if reference is not None:
+            if not available(): raise RuntimeError("Reference baseline budget exhausted")
+            result=experiment(str(clone),cfg,reference,reference)
+            write(root/"reference-baseline.json",result)
+            if classify(result,signature)!="good":
+                raise ValueError("Known-good reference failed independent validation")
             # Reproduce the specific regression twice before trying to fix it.
             for phase in ("initial","confirmation"):
                 if not available(): raise RuntimeError("Reference confirmation budget exhausted")
