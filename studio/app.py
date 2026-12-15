@@ -40,7 +40,7 @@ def engine_command(args):
 def configure_engine(process, args, settings=None):
     args=list(args)
     settings=settings or {}
-    if args not in (["--inventory"],["--telemetry"],["--version"]):
+    if args[:1]!=["--v1"] and args not in (["--inventory"],["--telemetry"],["--version"]):
         for key,flag in (("CATALYST_GIT","--git"),("CATALYST_CMAKE","--cmake"),("CATALYST_PYTHON","--python")):
             if settings.get(key): args.extend([flag,settings[key]])
     program, argv = engine_command(args)
@@ -952,6 +952,13 @@ class Studio(QMainWindow):
         self.car_record=action(row,"Record new replay",self.record_runtime)
         self.car_compare=action(row,"Run baseline / comparison",self.compare_runtime)
         runtime.addLayout(row)
+        runtime.addWidget(label("Physical revision qualification · development","section"))
+        self.physical_config=QLineEdit()
+        self.physical_config.setPlaceholderText("Reviewed physical build-comparison JSON")
+        row=QHBoxLayout(); row.addWidget(self.physical_config,1)
+        action(row,"Browse",lambda checked=False:self.physical_config.setText(QFileDialog.getOpenFileName(self,"Select reviewed build-comparison JSON",filter="JSON (*.json)")[0] or self.physical_config.text()))
+        runtime.addLayout(row)
+        self.physical_start=action(runtime,"Review and run physical comparison",self.run_physical)
         self.car_result=QPlainTextEdit(); self.car_result.setReadOnly(True); runtime_results.addWidget(self.car_result,1)
         discovery_page=page("Discovery","Inspect committed source and review proposed optimization opportunities.")
         findings,discovery=columns(discovery_page,"Discovered opportunities","Reviewed workload")
@@ -973,6 +980,7 @@ class Studio(QMainWindow):
         self.use_saved_config=QCheckBox("Use existing reviewed experiment instead of automatic plan")
         discovery.addWidget(self.use_saved_config)
         self.discovery_button=action(discovery,"Auto-configure / rescan project",self.discover)
+        self.atlas_button=action(discovery,"Index committed source (Atlas preview)",self.run_atlas)
         self.review_button=action(discovery,"Review and save proposed configuration",self.review_configuration)
         self.workload_button=action(discovery,"Edit workload commands (no JSON required)",self.edit_workload)
         self.profile_button=action(discovery,"Measure and profile reviewed baseline",self.profile_baseline)
@@ -1157,6 +1165,8 @@ class Studio(QMainWindow):
         self.app_start.setEnabled(not busy and not self.queue_running)
         self.car_record.setEnabled(not busy and not self.queue_running and os.name=="nt")
         self.car_compare.setEnabled(not busy and not self.queue_running and os.name=="nt")
+        self.physical_start.setEnabled(not busy and not self.queue_running and os.name=="nt")
+        self.atlas_button.setEnabled(bool(self.project) and not busy and not self.queue_running)
         self.edit_button.setEnabled(bool(self.project) and not busy and not self.queue_running)
         self.open_button.setEnabled(bool(self.project) and not busy and not self.queue_running)
         self.source_button.setEnabled(bool(self.project) and not busy and not self.queue_running)
@@ -1424,6 +1434,45 @@ class Studio(QMainWindow):
             self.car_result.setPlainText("Running baseline repeatability and gameplay captures. F12 aborts. Report: "+str(report))
             self.launch("Runtime",["--runtime-compare",str(config),"--report",str(report)])
         except (OSError,ValueError) as exc: self.car_result.setPlainText(str(exc))
+
+    def run_atlas(self):
+        if self.mode or self.queue_running or not self.project: return
+        folder=self.store/"atlas"/uuid.uuid4().hex
+        try:
+            folder.mkdir(parents=True)
+            report=folder/"report.json"
+            self.launch("Code Intelligence",["--v1","index",self.project["repo"],"--revision",self.baseline_input.text() or "HEAD","--report",str(report)])
+        except (OSError,ValueError) as exc: self.log.appendPlainText(str(exc))
+
+    def run_physical(self):
+        if self.mode or self.queue_running or os.name!="nt": return
+        try:
+            import hashlib
+            from runtime.revision_build import configure_build
+            source=Path(self.physical_config.text()); plan=Path(self.car_plan.text())
+            if not source.is_absolute() or not plan.is_absolute(): raise ValueError("Select absolute configuration and replay paths")
+            if source.stat().st_size>1024*1024 or plan.stat().st_size>2*1024*1024:
+                raise ValueError("Configuration or replay exceeds input limit")
+            raw=source.read_bytes(); replay=plan.read_bytes()
+            spec=configure_build(json.loads(raw),json.loads(replay))
+            dialog=QDialog(self);dialog.setWindowTitle("Review physical execution")
+            dialog.resize(840,640); layout=QVBoxLayout(dialog)
+            warning=label("Trusted local build/test commands will execute with your permissions. Use a dedicated offline test copy, disposable save and unlocked desktop. Child-process containment and physical qualification are incomplete.")
+            warning.setWordWrap(True);layout.addWidget(warning)
+            view=QPlainTextEdit();view.setReadOnly(True);view.setPlainText(json.dumps(spec,indent=2));layout.addWidget(view,1)
+            digest=hashlib.sha256(raw+bytes(1)+replay).hexdigest()
+            digest_label=label("Replay: "+str(plan)+" | Approval SHA-256: "+digest)
+            digest_label.setWordWrap(True);layout.addWidget(digest_label)
+            buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel)
+            buttons.accepted.connect(dialog.accept);buttons.rejected.connect(dialog.reject);layout.addWidget(buttons)
+            if dialog.exec()!=QDialog.DialogCode.Accepted or not self.runtime_consent(): return
+            folder=self.store/"physical"/uuid.uuid4().hex;folder.mkdir(parents=True)
+            config=folder/"config.json"; replay_path=folder/"replay.json"; report=folder/"report.json"
+            config.write_bytes(raw);replay_path.write_bytes(replay)
+            self.physical_report=report
+            self.car_result.setPlainText("Building pinned revisions and running approved physical comparison. F12 aborts active replay. Report: "+str(report))
+            self.launch("Physical Validation",["--v1","build-compare",str(config),str(replay_path),str(folder/"evidence"),"--approve-sha256",digest,"--report",str(report)])
+        except (OSError,ValueError,RuntimeError) as exc: self.car_result.setPlainText(str(exc))
 
     def benchmark_application(self):
         if self.mode or self.proc.state()!=QProcess.ProcessState.NotRunning: return
@@ -1833,6 +1882,9 @@ class Studio(QMainWindow):
             return
         if self.mode=="Runtime":
             self.car_result.setPlainText(self.log.toPlainText())
+        if self.mode=="Physical Validation":
+            result=read_json(self.physical_report,{}) or {}
+            self.car_result.setPlainText(("Report: "+str(self.physical_report)+"\n"+json.dumps(result,indent=2)) if result else self.log.toPlainText())
         if self.mode=="Benchmark":
             self.refresh_benchmark_history()
             self.app_result.setPlainText(("Report: "+str(self.app_report)+"\n"+self.app_report.read_text(encoding="utf-8")) if code==0 and self.app_report.is_file() else self.log.toPlainText())

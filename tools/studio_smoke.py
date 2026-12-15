@@ -33,6 +33,8 @@ with tempfile.TemporaryDirectory() as td:
     w.save_projects()
     w.refresh_projects(0)
     assert w.project["name"]=="Fixture"
+    assert w.atlas_button.isEnabled()
+    assert w.physical_start.isEnabled()==(os.name=="nt")
     assert w.grab().width()>0
     for name in NAV_ITEMS:
         w.nav[name].click()

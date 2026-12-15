@@ -45,6 +45,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $importReport = Get-Content exe-import-report.json -Raw | ConvertFrom-Json
           if ($importReport.generated -lt 1) { throw "Imported ZIP did not evaluate a candidate" }
+          & .\\dist\\CatalystEngine.exe --v1 index . --revision HEAD --report exe-atlas.json
+          if ($LASTEXITCODE -ne 0) { throw "Frozen Atlas command failed" }
+          $atlas = Get-Content exe-atlas.json -Raw | ConvertFrom-Json
+          if ($null -eq $atlas.revision -or $null -eq $atlas.files) { throw "Missing frozen Atlas evidence" }
       - name: Fetch pinned PresentMon console binary
         shell: pwsh
         run: |

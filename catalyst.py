@@ -354,7 +354,14 @@ def experiment(repo, cfg, baseline, candidate, trace_dir=None, artifact_callback
         return report
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    if sys.argv[1:2]==["--v1"]:
+        from tools.catalyst_v1 import main as v1
+        try:
+            return v1(sys.argv[2:])
+        except (OSError,ValueError,RuntimeError,subprocess.TimeoutExpired) as exc:
+            print("Catalyst v1: "+str(exc),file=sys.stderr)
+            return 1
+    parser = argparse.ArgumentParser(description=__doc__,epilog="Development commands: --v1 --help")
     parser.add_argument("--runtime-record", help="Record a foreground Windows game to a new replay JSON")
     parser.add_argument("--runtime-replay", help="Replay a reviewed foreground game plan")
     parser.add_argument("--runtime-compare", help="Run paired replay benchmarks from a reviewed JSON configuration")

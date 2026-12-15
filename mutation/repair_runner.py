@@ -1,6 +1,7 @@
 """Bounded, explicitly approved historical repair experiments using Catalyst's existing gates."""
 import hashlib
 import json
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -19,6 +20,8 @@ def prepare(repo, spec, config_path):
     from catalyst import load_config
     if not isinstance(spec,dict) or set(spec)!={"good","current","paths","max_candidates","max_wall_seconds","max_relative_mad","min_win_fraction"}:
         raise ValueError("Invalid repair experiment plan")
+    if any(not isinstance(spec[k],str) or not re.fullmatch(r"[0-9a-f]{40}",spec[k]) for k in ("good","current")):
+        raise ValueError("Use full pinned revision hashes")
     if type(spec["max_wall_seconds"]) is not int or not 60<=spec["max_wall_seconds"]<=86400:
         raise ValueError("Invalid experiment wall budget")
     from .search import configure_timing_policy
@@ -34,9 +37,13 @@ def prepare(repo, spec, config_path):
     return cfg,policy,propose(repo,spec["good"],spec["current"],spec["paths"],spec["max_candidates"])
 
 
-def execute(repo, spec, config_path, output, stop_file=None):
+def execute(repo, spec, config_path, output, stop_file=None, approved_config=None):
     from catalyst import run,experiment
+    if approved_config is not None and Path(config_path).read_bytes()!=approved_config:
+        raise ValueError("Configuration changed after approval")
     cfg,policy,plan=prepare(repo,spec,config_path)
+    if approved_config is not None and Path(config_path).read_bytes()!=approved_config:
+        raise ValueError("Configuration changed during validation")
     source=Path(repo).resolve(strict=True)
     root=Path(output).resolve()
     if root==source or source in root.parents or root in source.parents:

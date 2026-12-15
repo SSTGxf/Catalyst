@@ -15,7 +15,7 @@ def read(path):
     return json.loads(p.read_text(encoding="utf-8"))
 
 
-def main():
+def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
     sub=p.add_subparsers(dest="command",required=True)
     a=sub.add_parser("index");a.add_argument("repo");a.add_argument("--revision",default="HEAD")
@@ -37,7 +37,7 @@ def main():
     a=sub.add_parser("gate");a.add_argument("baseline");a.add_argument("candidate");a.add_argument("policy")
     a=sub.add_parser("hash-plan");a.add_argument("plan")
     for a in sub.choices.values(): a.add_argument("--report")
-    args=p.parse_args()
+    args=p.parse_args(argv)
     if args.command=="index":
         from analysis.atlas import index
         result=index(args.repo,args.revision)
@@ -59,7 +59,7 @@ def main():
         spec_raw=Path(args.spec).read_bytes();config_raw=Path(args.config).read_bytes()
         if len(spec_raw)>1024*1024 or len(config_raw)>1024*1024: raise ValueError("Repair plan exceeds size budget")
         if hashlib.sha256(spec_raw+b"\0"+config_raw).hexdigest()!=args.approve_sha256: raise ValueError("Repair approval hash mismatch")
-        result=execute(args.repo,json.loads(spec_raw),args.config,args.output,args.stop_file)
+        result=execute(args.repo,json.loads(spec_raw),args.config,args.output,args.stop_file,approved_config=config_raw)
     elif args.command=="repair-plan":
         from mutation.regression_repair import propose
         result=propose(args.repo,args.good,args.current,args.paths,args.max_candidates)
@@ -81,6 +81,7 @@ def main():
         from runtime.sidecar import run
         raw=Path(args.config).read_bytes()
         plan_raw=Path(args.plan).read_bytes()
+        if len(raw)>1024*1024 or len(plan_raw)>2*1024*1024: raise ValueError("Approved input exceeds size budget")
         approval=hashlib.sha256(raw+b"\0"+plan_raw).hexdigest()
         if approval!=args.approve_sha256: raise ValueError("Sidecar config and replay approval hash mismatch")
         result=run(json.loads(raw),json.loads(plan_raw),args.output)
