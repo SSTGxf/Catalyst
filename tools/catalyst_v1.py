@@ -35,6 +35,14 @@ def main(argv=None):
     a=sub.add_parser("sidecar");a.add_argument("config");a.add_argument("plan");a.add_argument("output");a.add_argument("--approve-sha256",required=True)
     a=sub.add_parser("physical-compare");a.add_argument("config");a.add_argument("plan");a.add_argument("output");a.add_argument("--approve-sha256",required=True)
     a=sub.add_parser("build-compare");a.add_argument("config");a.add_argument("plan");a.add_argument("output");a.add_argument("--approve-sha256",required=True)
+    a=sub.add_parser("queue-add");a.add_argument("queue");a.add_argument("config");a.add_argument("plan");a.add_argument("--approve-sha256",required=True)
+    a=sub.add_parser("queue-list");a.add_argument("queue")
+    for name in ("queue-run","queue-cancel","queue-recover"):
+        a=sub.add_parser(name);a.add_argument("queue");a.add_argument("job")
+        if name!="queue-cancel": a.add_argument("--approve-sha256",required=True)
+        if name=="queue-recover": a.add_argument("--confirmed-stopped",action="store_true")
+    a=sub.add_parser("publish-preview");a.add_argument("evidence");a.add_argument("repository")
+    a=sub.add_parser("publish-evidence");a.add_argument("evidence");a.add_argument("repository");a.add_argument("--approve-sha256",required=True)
     a=sub.add_parser("preflight");a.add_argument("plan");a.add_argument("--approve-sha256",required=True)
     a=sub.add_parser("gate");a.add_argument("baseline");a.add_argument("candidate");a.add_argument("policy")
     a=sub.add_parser("hash-plan");a.add_argument("plan")
@@ -102,6 +110,24 @@ def main(argv=None):
         if len(raw)>1024*1024 or len(plan_raw)>2*1024*1024: raise ValueError("Approved input exceeds size budget")
         if hashlib.sha256(raw+b"\0"+plan_raw).hexdigest()!=args.approve_sha256: raise ValueError("Comparison approval hash mismatch")
         result=compare(json.loads(raw),json.loads(plan_raw),args.output)
+    elif args.command.startswith("queue-"):
+        from runtime.job_queue import HardwareQueue
+        queue=HardwareQueue(args.queue)
+        if args.command=="queue-add":
+            result={"status":"queued","id":queue.enqueue(Path(args.config).read_bytes(),Path(args.plan).read_bytes(),args.approve_sha256)}
+        elif args.command=="queue-list": result={"jobs":queue.list()}
+        elif args.command=="queue-run": result=queue.run(args.job,args.approve_sha256)
+        elif args.command=="queue-cancel":
+            queue.cancel(args.job);result={"status":"cancelled"}
+        else:
+            queue.recover(args.job,args.approve_sha256,args.confirmed_stopped);result={"status":"interrupted"}
+    elif args.command=="publish-preview":
+        from integration.evidence_publish import payload
+        body,digest=payload(args.evidence,args.repository)
+        result={"destination":args.repository,"approval_sha256":digest,"summary":json.loads(body)}
+    elif args.command=="publish-evidence":
+        from integration.evidence_publish import publish
+        result=publish(args.evidence,args.repository,args.approve_sha256)
     elif args.command=="preflight":
         from runtime.hardware_job import load_plan,preflight
         plan,sha=load_plan(args.plan,args.approve_sha256)
