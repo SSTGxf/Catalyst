@@ -1,0 +1,66 @@
+"""Approved multi-file tuning and functional repair using the shared Forge trial engine."""
+import hashlib
+import json
+from pathlib import Path
+import re
+from analysis.archive import canonical
+from .coupled import propose as coupled
+from .regression_repair import propose as historical
+from .repair_runner import execute_candidates
+from .search import configure_timing_policy
+
+SHA=re.compile(r"[0-9a-f]{40}")
+
+
+def digest(value):
+    return hashlib.sha256(canonical(value)).hexdigest()
+
+
+def prepare(spec):
+    from catalyst import load_config
+    import tempfile
+    if not isinstance(spec,dict) or set(spec)!={"repo","revision","kind","transformation","experiment","max_candidates","max_wall_seconds","policy"}:
+        raise ValueError("Invalid Forge plan")
+    if not isinstance(spec["repo"],str) or not Path(spec["repo"]).is_absolute() or not isinstance(spec["revision"],str) or not SHA.fullmatch(spec["revision"]):
+        raise ValueError("Trusted local repository and full revision required")
+    if type(spec["max_candidates"]) is not int or not 1<=spec["max_candidates"]<=64 or type(spec["max_wall_seconds"]) is not int or not 60<=spec["max_wall_seconds"]<=86400:
+        raise ValueError("Invalid Forge budget")
+    if not isinstance(spec["policy"],dict) or set(spec["policy"])!={"max_relative_mad","min_win_fraction"}:
+        raise ValueError("Explicit timing policy required")
+    policy=configure_timing_policy(dict(spec["policy"]))
+    if not isinstance(spec["experiment"],dict): raise ValueError("Expected embedded experiment configuration")
+    with tempfile.TemporaryDirectory(prefix="forge-config-") as td:
+        p=Path(td)/"experiment.json";p.write_text(json.dumps(spec["experiment"]),encoding="utf-8")
+        cfg=load_config(p)
+    if not cfg["test"] or not cfg["validation"] or not 5<=cfg["samples"]<=100:
+        raise ValueError("Forge requires tests, independent differential validation, 5–100 samples")
+    gpu=cfg.get("profiling",{}).get("gpu",{})
+    if cfg.get("provenance") or cfg.get("profiling",{}).get("windows") or gpu.get("frames") or (gpu and not gpu.get("objective")):
+        raise ValueError("Unsupported generated-candidate configuration; use the dedicated physical workflow for display")
+    reference=None;signature=None
+    t=spec["transformation"]
+    if spec["kind"]=="coupled":
+        if not isinstance(t,dict) or set(t)!={"contracts"}: raise ValueError("Expected coupled contracts")
+        plan=coupled(spec["repo"],spec["revision"],t["contracts"],spec["max_candidates"])
+    elif spec["kind"]=="functional_repair":
+        if gpu: raise ValueError("Functional repair supports finite non-GPU tests; qualify performance independently")
+        if not isinstance(t,dict) or set(t)!={"good","paths","signature"} or not isinstance(t["good"],str) or not SHA.fullmatch(t["good"]):
+            raise ValueError("Expected pinned historical reference and exact failure signature")
+        reference=t["good"];signature=t["signature"]
+        if not isinstance(signature,dict) or set(signature)!={"stage","contains"} or signature["stage"] not in ("build","test","validation") or not isinstance(signature["contains"],str) or not 1<=len(signature["contains"])<=512:
+            raise ValueError("Invalid functional failure signature")
+        plan=historical(spec["repo"],reference,spec["revision"],t["paths"],spec["max_candidates"])
+    else: raise ValueError("Unsupported Forge transformation kind")
+    return cfg,policy,plan,reference,signature
+
+
+def preview(spec):
+    _,_,plan,_,_=prepare(spec)
+    return {"status":"review_required" if plan["candidates"] else "blocked","approval_sha256":digest(spec),"plan":spec,"candidates":plan["candidates"],"excluded":plan.get("excluded",[])}
+
+
+def execute(spec,approved,output,stop_file=None):
+    if digest(spec)!=approved: raise ValueError("Forge approval mismatch")
+    cfg,policy,plan,reference,signature=prepare(spec)
+    if not plan["candidates"]: return {"status":"blocked","reason":"No eligible candidates"}
+    return execute_candidates(spec["repo"],cfg,policy,plan,output,spec["max_wall_seconds"],stop_file,reference,signature)

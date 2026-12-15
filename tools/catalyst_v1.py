@@ -18,6 +18,8 @@ def read(path):
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
     sub=p.add_subparsers(dest="command",required=True)
+    a=sub.add_parser("forge-plan");a.add_argument("spec")
+    a=sub.add_parser("forge-run");a.add_argument("spec");a.add_argument("output");a.add_argument("--approve-sha256",required=True);a.add_argument("--stop-file")
     a=sub.add_parser("optimize-plan");a.add_argument("repo");a.add_argument("revision");a.add_argument("config");a.add_argument("--project",required=True);a.add_argument("--environment",required=True)
     a=sub.add_parser("optimize-run");a.add_argument("plan");a.add_argument("output");a.add_argument("archive");a.add_argument("--approve-sha256",required=True);a.add_argument("--stop-file")
     a=sub.add_parser("index");a.add_argument("repo");a.add_argument("--revision",default="HEAD")
@@ -57,7 +59,14 @@ def main(argv=None):
     a=sub.add_parser("hash-plan");a.add_argument("plan")
     for a in sub.choices.values(): a.add_argument("--report")
     args=p.parse_args(argv)
-    if args.command=="optimize-plan":
+    if args.command=="forge-plan":
+        from mutation.forge_runner import preview
+        result=preview(read(args.spec))
+    elif args.command=="forge-run":
+        from mutation.forge_runner import execute
+        document=read(args.spec)
+        result=execute(document.get("plan",document),args.approve_sha256,args.output,args.stop_file)
+    elif args.command=="optimize-plan":
         from analysis.optimization_workflow import prepare
         result=prepare(args.repo,args.revision,args.config,args.environment,args.project)
     elif args.command=="optimize-run":
