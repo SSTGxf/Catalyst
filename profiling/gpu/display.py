@@ -89,6 +89,37 @@ def analyze(csv_path, pid, swap_chain=None):
                             "This does not identify generated-frame content or verify GPU identity."]}
 
 
+def capture_span(csv_path, pid, swap_chain, *, qpc_frequency=None):
+    """Elapsed present-event span for the selected stream, not a duration inferred from FPS."""
+    chain=int(swap_chain,16)
+    times=[]
+    for row in _rows(csv_path,{"processid","swapchainaddress"}):
+        if int(row["processid"])!=pid or int(row["swapchainaddress"],16)!=chain:
+            continue
+        if "qpctime" in row and qpc_frequency is not None:
+            if type(qpc_frequency) is not int or qpc_frequency<=0:
+                raise ValueError("Invalid QPC frequency")
+            times.append(int(row["qpctime"]))
+        elif "timeinseconds" in row:
+            t=float(row["timeinseconds"])
+            if not math.isfinite(t):
+                raise ValueError("Invalid ETW timestamp")
+            times.append(t)
+        else:
+            raise ValueError("ETW capture has no supported timestamp")
+    if len(times)<2 or any(b<a for a,b in zip(times,times[1:])):
+        raise ValueError("Insufficient or unordered capture timestamps")
+    return (times[-1]-times[0])/(qpc_frequency if qpc_frequency is not None else 1)
+
+
+def qpc_frequency():
+    import ctypes
+    value=ctypes.c_longlong()
+    if not ctypes.windll.kernel32.QueryPerformanceFrequency(ctypes.byref(value)) or value.value<=0:
+        raise RuntimeError("QPC frequency unavailable")
+    return value.value
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("csv", type=Path)

@@ -8,7 +8,7 @@ import uuid
 from .session import launch, cleanup, wait_until, executable
 from .plan import validate, KEYS
 from .windows import Desktop
-from profiling.gpu.display import analyze
+from profiling.gpu.display import analyze, capture_span, qpc_frequency
 from profiling.gpu.frame_identity import correlate
 
 
@@ -94,6 +94,17 @@ def run(config,plan,output):
                                "Game replay and sidecar focus require physical qualification."]}
         if result["game"]["status"]!="measured" or result["sidecar"]["status"]!="measured":
             result["status"]="unverified"
+        # A short burst of successful frames cannot stand in for a full timed workload.
+        seconds=plan["seconds"]-plan["warmup_seconds"]
+        result["capture_seconds"]=seconds
+        frequency=qpc_frequency()
+        if result["status"]=="measured":
+            for key, evidence in (("game",result["game"]),("sidecar",result["sidecar"]["display"])):
+                span=capture_span(raw,evidence["pid"],evidence["selected_chain"],qpc_frequency=frequency)
+                evidence["capture_span_seconds"]=span
+                if not .8*seconds<=span<=1.2*seconds:
+                    result["status"]="unverified"
+                    result["reason"]=key+" capture span differs from requested duration"
         result["artifacts"]={name:file_sha(root/name) for name in ("presentmon.csv","producer.csv")}
         if (root/"producer.csv.content.csv").is_file():
             result["artifacts"]["producer.csv.content.csv"]=file_sha(root/"producer.csv.content.csv")

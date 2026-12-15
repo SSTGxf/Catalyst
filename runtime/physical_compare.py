@@ -6,7 +6,7 @@ from pathlib import Path
 from .plan import validate
 from .session import replay, executable
 from .sidecar import run, file_sha
-from profiling.gpu.display import analyze
+from profiling.gpu.display import analyze, capture_span
 from profiling.gpu.inventory import inventory
 
 METRICS = {"displayed_fps", "generated_displayed_fps", "dropped_fraction", "display_p95_ms", "game_displayed_fps"}
@@ -61,7 +61,12 @@ def metrics(result):
     # Unknown or unclassified display evidence is not a passing measurement.
     if s["status"]!="measured" or d["unknown_count"] or s["coverage"]<.95:
         return None
-    out={"displayed_fps":d["displayed_fps"],"generated_displayed_fps":s["generated_displayed_fps"],
+    # Count over the full configured interval as well as observing display pacing.
+    # Using the smaller rate avoids rewarding short bursts or gaps in displayed events.
+    seconds=result.get("capture_seconds")
+    if not _number(seconds) or seconds<=0: return None
+    out={"displayed_fps":min(d["displayed_fps"],d["displayed_count"]/seconds),
+         "generated_displayed_fps":min(s["generated_displayed_fps"],s["displayed_by_kind"]["midpoint"]/seconds),
          "dropped_fraction":d["dropped_fraction"],"display_p95_ms":d["display_p95_ms"],
          "game_displayed_fps":result["game"]["selected"]["displayed_fps"]}
     return out if all(_number(v) for v in out.values()) else None
@@ -139,6 +144,12 @@ def compare(config, plan, output):
                 raw=root/f"native-{i+1:02}.csv"
                 r=replay(game,b["game_args"],plan,presentmon=pm,csv=raw)
                 evidence=analyze(raw,r["pid"])
+                if evidence["status"]=="measured":
+                    span=capture_span(raw,r["pid"],evidence["selected_chain"])
+                    evidence["capture_span_seconds"]=span
+                    seconds=plan["seconds"]-plan["warmup_seconds"]
+                    if not .8*seconds<=span<=1.2*seconds:
+                        evidence["status"]="unverified"
                 evidence["csv_sha256"]=file_sha(raw)
                 _write(root/f"native-{i+1:02}.json",evidence)
                 native.append(evidence)
