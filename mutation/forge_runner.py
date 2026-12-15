@@ -16,7 +16,7 @@ def digest(value):
     return hashlib.sha256(canonical(value)).hexdigest()
 
 
-def prepare(spec):
+def prepare(spec,native_output=None):
     from catalyst import load_config
     import tempfile
     if not isinstance(spec,dict) or set(spec)!={"repo","revision","kind","transformation","experiment","max_candidates","max_wall_seconds","policy"}:
@@ -42,6 +42,17 @@ def prepare(spec):
     if spec["kind"]=="coupled":
         if not isinstance(t,dict) or set(t)!={"contracts"}: raise ValueError("Expected coupled contracts")
         plan=coupled(spec["repo"],spec["revision"],t["contracts"],spec["max_candidates"])
+    elif spec["kind"]=="native_context":
+        from analysis.native_collect import validate
+        if not isinstance(t,dict) or set(t)!={"compiler_plan"}: raise ValueError("Expected native compiler plan")
+        compiler=validate(t["compiler_plan"])
+        if compiler["revision"]!=spec["revision"] or Path(compiler["repo"]).resolve()!=Path(spec["repo"]).resolve():
+            raise ValueError("Compiler plan identity mismatch")
+        if native_output is None:
+            plan={"current":spec["revision"],"candidates":[],"compiler_pending":True}
+        else:
+            from .native_context import propose
+            plan=propose(compiler,native_output,spec["max_candidates"])
     elif spec["kind"]=="functional_repair":
         if gpu: raise ValueError("Functional repair supports finite non-GPU tests; qualify performance independently")
         if not isinstance(t,dict) or set(t)!={"good","paths","signature"} or not isinstance(t["good"],str) or not SHA.fullmatch(t["good"]):
@@ -56,11 +67,18 @@ def prepare(spec):
 
 def preview(spec):
     _,_,plan,_,_=prepare(spec)
-    return {"status":"review_required" if plan["candidates"] else "blocked","approval_sha256":digest(spec),"plan":spec,"candidates":plan["candidates"],"excluded":plan.get("excluded",[])}
+    return {"status":"review_required" if plan["candidates"] or plan.get("compiler_pending") else "blocked","approval_sha256":digest(spec),"plan":spec,"candidates":plan["candidates"],"excluded":plan.get("excluded",[]),"compiler_pending":plan.get("compiler_pending",False)}
 
 
 def execute(spec,approved,output,stop_file=None):
     if digest(spec)!=approved: raise ValueError("Forge approval mismatch")
-    cfg,policy,plan,reference,signature=prepare(spec)
+    if isinstance(spec,dict) and spec.get("kind")=="native_context":
+        # Output is a sibling of the trial directory; never run collection in
+        # the source checkout. Collection itself verifies pinned source blobs.
+        root=Path(output).resolve()
+        native_output=root.with_name(root.name+"-compiler")
+        cfg,policy,plan,reference,signature=prepare(spec,native_output)
+    else:
+        cfg,policy,plan,reference,signature=prepare(spec)
     if not plan["candidates"]: return {"status":"blocked","reason":"No eligible candidates"}
     return execute_candidates(spec["repo"],cfg,policy,plan,output,spec["max_wall_seconds"],stop_file,reference,signature)
