@@ -22,6 +22,8 @@ def main():
     a=sub.add_parser("native-ast");a.add_argument("ast")
     a=sub.add_parser("diagnose");a.add_argument("baseline");a.add_argument("candidate")
     a=sub.add_parser("display");a.add_argument("csv");a.add_argument("--pid",type=int,required=True);a.add_argument("--swap-chain")
+    a=sub.add_parser("correlate");a.add_argument("csv");a.add_argument("trace");a.add_argument("--pid",type=int,required=True);a.add_argument("--swap-chain");a.add_argument("--content")
+    a=sub.add_parser("sidecar");a.add_argument("config");a.add_argument("plan");a.add_argument("output");a.add_argument("--approve-sha256",required=True)
     a=sub.add_parser("preflight");a.add_argument("plan");a.add_argument("--approve-sha256",required=True)
     a=sub.add_parser("gate");a.add_argument("baseline");a.add_argument("candidate");a.add_argument("policy")
     a=sub.add_parser("hash-plan");a.add_argument("plan")
@@ -39,6 +41,16 @@ def main():
     elif args.command=="display":
         from profiling.gpu.display import analyze
         result=analyze(args.csv,args.pid,args.swap_chain)
+    elif args.command=="correlate":
+        from profiling.gpu.frame_identity import correlate
+        result=correlate(args.csv,args.trace,args.pid,args.swap_chain,args.content)
+    elif args.command=="sidecar":
+        from runtime.sidecar import run
+        raw=Path(args.config).read_bytes()
+        plan_raw=Path(args.plan).read_bytes()
+        approval=hashlib.sha256(raw+b"\0"+plan_raw).hexdigest()
+        if approval!=args.approve_sha256: raise ValueError("Sidecar config and replay approval hash mismatch")
+        result=run(json.loads(raw),json.loads(plan_raw),args.output)
     elif args.command=="preflight":
         from runtime.hardware_job import load_plan,preflight
         plan,sha=load_plan(args.plan,args.approve_sha256)
