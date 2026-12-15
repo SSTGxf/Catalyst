@@ -24,6 +24,7 @@ def main():
     a=sub.add_parser("impact");a.add_argument("baseline");a.add_argument("candidate")
     a=sub.add_parser("archive-store");a.add_argument("database");a.add_argument("scope");a.add_argument("kind");a.add_argument("evidence")
     a=sub.add_parser("archive-search");a.add_argument("database");a.add_argument("scope");a.add_argument("kind")
+    a=sub.add_parser("repair-plan");a.add_argument("repo");a.add_argument("good");a.add_argument("current");a.add_argument("paths",nargs="+");a.add_argument("--max-candidates",type=int,default=24)
     a=sub.add_parser("revision-search");a.add_argument("repo");a.add_argument("good");a.add_argument("bad");a.add_argument("--classifications")
     a=sub.add_parser("diagnose");a.add_argument("baseline");a.add_argument("candidate")
     a=sub.add_parser("display");a.add_argument("csv");a.add_argument("--pid",type=int,required=True);a.add_argument("--swap-chain")
@@ -52,6 +53,9 @@ def main():
         from analysis.archive import Archive
         archive=Archive(args.database);scope=read(args.scope)
         result={"digest":archive.store(scope,args.kind,read(args.evidence))} if args.command=="archive-store" else {"records":archive.search(scope,args.kind)}
+    elif args.command=="repair-plan":
+        from mutation.regression_repair import propose
+        result=propose(args.repo,args.good,args.current,args.paths,args.max_candidates)
     elif args.command=="revision-search":
         from analysis.revision_search import history,next_experiment
         revisions=history(args.repo,args.good,args.bad)
