@@ -24,6 +24,7 @@ def main():
     a=sub.add_parser("impact");a.add_argument("baseline");a.add_argument("candidate")
     a=sub.add_parser("archive-store");a.add_argument("database");a.add_argument("scope");a.add_argument("kind");a.add_argument("evidence")
     a=sub.add_parser("archive-search");a.add_argument("database");a.add_argument("scope");a.add_argument("kind")
+    a=sub.add_parser("repair-run");a.add_argument("repo");a.add_argument("spec");a.add_argument("config");a.add_argument("output");a.add_argument("--approve-sha256",required=True);a.add_argument("--stop-file")
     a=sub.add_parser("repair-plan");a.add_argument("repo");a.add_argument("good");a.add_argument("current");a.add_argument("paths",nargs="+");a.add_argument("--max-candidates",type=int,default=24)
     a=sub.add_parser("revision-search");a.add_argument("repo");a.add_argument("good");a.add_argument("bad");a.add_argument("--classifications")
     a=sub.add_parser("diagnose");a.add_argument("baseline");a.add_argument("candidate")
@@ -53,6 +54,12 @@ def main():
         from analysis.archive import Archive
         archive=Archive(args.database);scope=read(args.scope)
         result={"digest":archive.store(scope,args.kind,read(args.evidence))} if args.command=="archive-store" else {"records":archive.search(scope,args.kind)}
+    elif args.command=="repair-run":
+        from mutation.repair_runner import execute
+        spec_raw=Path(args.spec).read_bytes();config_raw=Path(args.config).read_bytes()
+        if len(spec_raw)>1024*1024 or len(config_raw)>1024*1024: raise ValueError("Repair plan exceeds size budget")
+        if hashlib.sha256(spec_raw+b"\0"+config_raw).hexdigest()!=args.approve_sha256: raise ValueError("Repair approval hash mismatch")
+        result=execute(args.repo,json.loads(spec_raw),args.config,args.output,args.stop_file)
     elif args.command=="repair-plan":
         from mutation.regression_repair import propose
         result=propose(args.repo,args.good,args.current,args.paths,args.max_candidates)
