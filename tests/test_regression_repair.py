@@ -10,7 +10,7 @@ class RegressionRepairTests(unittest.TestCase):
             root=Path(d)
             def git(*args,input=None):
                 return subprocess.run(["git","-C",d,*args],input=input,check=True,capture_output=True).stdout.decode().strip()
-            git("init");git("config","user.email","fixture@example.invalid");git("config","user.name","Fixture")
+            git("init");git("config","core.autocrlf","false");git("config","user.email","fixture@example.invalid");git("config","user.name","Fixture")
             for p in ("a.py","b.py"): (root/p).write_bytes(b"def f():\n    return 1\n")
             git("add",".");git("commit","-m","old");good=git("rev-parse","HEAD")
             for p in ("a.py","b.py"): (root/p).write_bytes(b"def f():\n    return 2\n")

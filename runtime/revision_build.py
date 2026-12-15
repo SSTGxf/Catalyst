@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import subprocess
 from .sidecar import file_sha
 from .physical_compare import compare, configure
 from .plan import validate
@@ -97,7 +98,7 @@ def build_and_compare(spec, plan, output):
             report["revisions"][label]={"commit":rev,"artifact":spec["artifact"],"sha256":digest}
         report["comparison"]=compare({**spec["comparison"],**configs},plan,root/"physical")
         report["status"]=report["comparison"]["status"]
-    except (OSError,ValueError,RuntimeError) as exc:
+    except (OSError,ValueError,RuntimeError,subprocess.TimeoutExpired) as exc:
         report.update(status="unverified",reason=str(exc)[-2048:])
     _write(root/"build-summary.json",report)
     return report

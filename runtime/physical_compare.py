@@ -2,6 +2,7 @@
 import json
 import math
 import statistics
+import subprocess
 from pathlib import Path
 from .plan import validate
 from .session import replay, executable
@@ -168,7 +169,7 @@ def compare(config, plan, output):
             report["status"]="review_required" if confirmation["status"]=="passed" else confirmation["status"]
         else:
             report["status"]=initial["status"]
-    except (OSError,RuntimeError,ValueError) as exc:
+    except (OSError,RuntimeError,ValueError,subprocess.TimeoutExpired) as exc:
         report.update(status="unverified",reason=str(exc)[-2048:])
     _write(root/"summary.json",report)
     return report
