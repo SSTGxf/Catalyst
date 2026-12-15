@@ -35,6 +35,8 @@ def main(argv=None):
     a=sub.add_parser("line-probe");a.add_argument("repo");a.add_argument("revision");a.add_argument("script");a.add_argument("--args",default="[]");a.add_argument("--timeout",type=int,default=60);a.add_argument("--approve-sha256",required=True)
     a=sub.add_parser("feedback-record");a.add_argument("database");a.add_argument("scope");a.add_argument("hypothesis");a.add_argument("evidence")
     a=sub.add_parser("feedback-rank");a.add_argument("database");a.add_argument("scope");a.add_argument("baseline");a.add_argument("candidate")
+    a=sub.add_parser("cortex-reason");a.add_argument("baseline");a.add_argument("candidate");a.add_argument("--mode",default="diagnose");a.add_argument("--graph");a.add_argument("--archive");a.add_argument("--available",nargs="*",default=[]);a.add_argument("--budget",type=int,default=12)
+    a=sub.add_parser("cortex-effect");a.add_argument("before");a.add_argument("after");a.add_argument("hypothesis")
     a=sub.add_parser("diagnose");a.add_argument("baseline");a.add_argument("candidate")
     a=sub.add_parser("display");a.add_argument("csv");a.add_argument("--pid",type=int,required=True);a.add_argument("--swap-chain")
     a=sub.add_parser("correlate");a.add_argument("csv");a.add_argument("trace");a.add_argument("--pid",type=int,required=True);a.add_argument("--swap-chain");a.add_argument("--content")
@@ -115,6 +117,14 @@ def main(argv=None):
         from analysis.feedback import record,rank
         archive=Archive(args.database);scope=read(args.scope)
         result={"digest":record(archive,scope,args.hypothesis,read(args.evidence))} if args.command=="feedback-record" else rank(archive,scope,read(args.baseline),read(args.candidate))
+    elif args.command=="cortex-reason":
+        from analysis.cortex_engine import reason
+        from analysis.archive import Archive
+        result=reason(read(args.baseline),read(args.candidate),mode=args.mode,graph=read(args.graph) if args.graph else None,
+                      archive=Archive(args.archive) if args.archive else None,available=args.available,budget=args.budget)
+    elif args.command=="cortex-effect":
+        from analysis.cortex_engine import assess_intervention
+        result=assess_intervention(read(args.before),read(args.after),args.hypothesis)
     elif args.command=="diagnose":
         from analysis.cortex import plan
         result=plan(read(args.baseline),read(args.candidate))
