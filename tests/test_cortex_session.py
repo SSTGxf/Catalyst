@@ -4,7 +4,7 @@ import subprocess
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from analysis.cortex_session import execute,digest,evidence_from_report
+from analysis.cortex_session import execute,digest,evidence_from_report,evidence_from_physical
 from analysis.functional_history import classify,execute as functional_execute
 
 def doc(rev,wall):
@@ -69,3 +69,14 @@ class CortexSessionTests(unittest.TestCase):
             self.assertEqual(result["status"],"classified",result)
             self.assertEqual(result["classifications"],{good:"good",bad:"bad"})
             self.assertEqual(git("rev-parse","HEAD"),bad)
+
+    def test_physical_normalization_keeps_submitted_and_displayed_separate(self):
+        b,c=doc("a"*40,100),doc("b"*40,120)
+        row={"baseline":{"displayed_fps":40,"generated_displayed_fps":20,"dropped_fraction":.01},
+             "candidate":{"displayed_fps":12,"generated_displayed_fps":2,"dropped_fraction":.5}}
+        report={"revisions":{"baseline":{"commit":"a"*40},"candidate":{"commit":"b"*40}},
+                "comparison":{"phases":[{"name":"initial","pairs":[row]*5}]}}
+        _,actual=evidence_from_physical(report,b,c)
+        self.assertEqual(actual["metrics"]["generated_displayed_fps"],[2]*5)
+        self.assertEqual(actual["metrics"]["drop_fraction"],[.5]*5)
+        self.assertNotIn("generated_fps",actual["metrics"])

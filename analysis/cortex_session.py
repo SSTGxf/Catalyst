@@ -6,15 +6,12 @@ Reports are retained before the next decision. Missing evidence stays missing.
 import copy
 import hashlib
 import json
-import math
-import os
 from pathlib import Path
 import subprocess
 import time
 from .archive import Archive,canonical
 from .cortex_engine import reason,scope,metrics,number,MODES,ACTIONS
 from .atlas import index
-from .feedback import record
 from integration.discovery import tree
 
 def digest(value):
@@ -95,6 +92,29 @@ def evidence_from_report(report,baseline,candidate):
                 updated["metrics"]["gpu_ms"]=[v/1e6 for v in series]
         documents.append(updated)
     return tuple(documents)
+
+def evidence_from_physical(report,baseline,candidate):
+    """Import observed display metrics, not submitted FPS or shader duration."""
+    phases=report.get("comparison",{}).get("phases",[])
+    if not phases or phases[0].get("name")!="initial": return None
+    pairs=phases[0].get("pairs",[])
+    if not isinstance(pairs,list) or not 5<=len(pairs)<=20: return None
+    if any(not isinstance(p,dict) or any(not isinstance(p.get(k),dict) for k in ("baseline","candidate")) for p in pairs):
+        return None
+    mapping={"displayed_fps":"displayed_fps","generated_displayed_fps":"generated_displayed_fps",
+             "dropped_fraction":"drop_fraction","display_p95_ms":"display_p95_ms","game_displayed_fps":"game_displayed_fps"}
+    result=[]
+    for label,doc in (("baseline",baseline),("candidate",candidate)):
+        if report.get("revisions",{}).get(label,{}).get("commit")!=scope(doc)["revision"]:
+            raise ValueError("Physical report revision mismatch")
+        updated=copy.deepcopy(doc)
+        for source,target in mapping.items():
+            values=[p[label].get(source) for p in pairs]
+            if all(number(v) for v in values):
+                updated["metrics"][target]=values
+        updated["physical_report_sha256"]=digest(report)
+        result.append(updated)
+    return tuple(result)
 
 def run_job(action,job,source,b,c,folder,archive_path,stop_file,hypothesis):
     from catalyst import load_config,experiment
@@ -187,7 +207,11 @@ def execute(spec,approved,output,archive_path,stop_file=None):
                     # ordinary optimization merely because its adapter is available.
                     remaining.pop("optimize_run",None)
             elif action=="physical_compare":
-                record(archive,scope(c),hyp,result)
+                normalized=evidence_from_physical(result,b,c)
+                if normalized: b,c=normalized
+                # A failed comparison of existing revisions can SUPPORT a
+                # regression diagnosis; it is not a failed causal intervention.
+                # Preserve it as an observation, not strategy success/failure.
             elif action=="revision_run" and result.get("status")=="classified":
                 row["observed_transitions"]=result.get("observed_transitions",[])
         except (OSError,ValueError,RuntimeError,subprocess.TimeoutExpired) as exc:
@@ -196,6 +220,8 @@ def execute(spec,approved,output,archive_path,stop_file=None):
         save(root/f"step-{step:02}-receipt.json",row)
         if row["status"]=="unverified" and action=="profile":
             remaining.pop("optimize_run",None)
+    if report["status"]=="completed" and (any(r["status"]=="unverified" for r in report["steps"]) or report.get("final_decision",{}).get("kind")=="collect_evidence"):
+        report["status"]="needs_evidence"
     report["budget_remaining"]=budget
     report["elapsed_seconds"]=time.monotonic()-start
     save(root/"summary.json",report)
