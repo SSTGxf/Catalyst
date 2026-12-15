@@ -90,7 +90,7 @@ class ParameterSpace:
         from .sdk import literal_edits
         for path,source in sources.items():
             for edit in chain(generate_edits(path,source,manifest["rules"]),literal_edits(path,source,manifest)):
-                if edit.rule.startswith(("glsl_lds_padding_","python_auto_","cmake_auto_native_","cpp_auto_unsigned_pow2_","cmake_auto_shader_")) and edit.rule not in manifest["domains"].get(site_key(edit),[]):
+                if edit.rule.startswith(("glsl_lds_padding_","python_auto_","cmake_auto_native_","cpp_auto_unsigned_pow2_","cpp_auto_unsigned_mul_pow2_","cmake_auto_shader_")) and edit.rule not in manifest["domains"].get(site_key(edit),[]):
                     continue
                 count+=1
                 if count>MAX_EDITS:
