@@ -18,6 +18,8 @@ def read(path):
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
     sub=p.add_subparsers(dest="command",required=True)
+    a=sub.add_parser("optimize-plan");a.add_argument("repo");a.add_argument("revision");a.add_argument("config");a.add_argument("--project",required=True);a.add_argument("--environment",required=True)
+    a=sub.add_parser("optimize-run");a.add_argument("plan");a.add_argument("output");a.add_argument("archive");a.add_argument("--approve-sha256",required=True);a.add_argument("--stop-file")
     a=sub.add_parser("index");a.add_argument("repo");a.add_argument("--revision",default="HEAD")
     a=sub.add_parser("native-collect");a.add_argument("config");a.add_argument("output");a.add_argument("--approve-sha256",required=True)
     a=sub.add_parser("llvm-graph");a.add_argument("ir")
@@ -52,7 +54,14 @@ def main(argv=None):
     a=sub.add_parser("hash-plan");a.add_argument("plan")
     for a in sub.choices.values(): a.add_argument("--report")
     args=p.parse_args(argv)
-    if args.command=="index":
+    if args.command=="optimize-plan":
+        from analysis.optimization_workflow import prepare
+        result=prepare(args.repo,args.revision,args.config,args.environment,args.project)
+    elif args.command=="optimize-run":
+        from analysis.optimization_workflow import execute
+        document=read(args.plan)
+        result=execute(document.get("plan",document),args.approve_sha256,args.output,args.archive,args.stop_file)
+    elif args.command=="index":
         from analysis.atlas import index
         result=index(args.repo,args.revision)
     elif args.command=="native-collect":
