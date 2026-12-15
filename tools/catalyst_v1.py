@@ -22,7 +22,7 @@ def main(argv=None):
     a=sub.add_parser("forge-run");a.add_argument("spec");a.add_argument("output");a.add_argument("--approve-sha256",required=True);a.add_argument("--stop-file")
     a=sub.add_parser("optimize-plan");a.add_argument("repo");a.add_argument("revision");a.add_argument("config");a.add_argument("--project",required=True);a.add_argument("--environment",required=True)
     a=sub.add_parser("optimize-run");a.add_argument("plan");a.add_argument("output");a.add_argument("archive");a.add_argument("--approve-sha256",required=True);a.add_argument("--stop-file")
-    a=sub.add_parser("index");a.add_argument("repo");a.add_argument("--revision",default="HEAD")
+    a=sub.add_parser("index");a.add_argument("repo");a.add_argument("--revision",default="HEAD");a.add_argument("--cache")
     a=sub.add_parser("native-collect");a.add_argument("config");a.add_argument("output");a.add_argument("--approve-sha256",required=True)
     a=sub.add_parser("llvm-graph");a.add_argument("ir")
     a=sub.add_parser("native-ast");a.add_argument("ast")
@@ -75,7 +75,7 @@ def main(argv=None):
         result=execute(document.get("plan",document),args.approve_sha256,args.output,args.archive,args.stop_file)
     elif args.command=="index":
         from analysis.atlas import index
-        result=index(args.repo,args.revision)
+        result=index(args.repo,args.revision,args.cache)
     elif args.command=="native-collect":
         from analysis.native_collect import collect
         raw=Path(args.config).read_bytes()

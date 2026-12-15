@@ -1,103 +1,72 @@
-"""Revision-pinned source inventory and conservative Python semantic index."""
-import ast
-from pathlib import Path, PurePosixPath
-from integration.discovery import tree, read_git, LANGUAGES, MAX_FILES, MAX_SCAN_BYTES, MAX_FILE_BYTES
+"""Pinned repository index with incremental file summaries and global binding resolution."""
+from pathlib import Path,PurePosixPath
+import posixpath
 import re
+from integration.discovery import tree,read_git,LANGUAGES,MAX_FILES,MAX_SCAN_BYTES,MAX_FILE_BYTES
+from .atlas_python import summarize,resolve
+from .atlas_cache import FileCache
 
-INCLUDE = re.compile(r'^\s*#\s*include\s*"([^"\n]+)"', re.M)
+INCLUDE=re.compile(r'^\s*#\s*include\s*"([^"\n]+)"',re.M)
+BUILD=re.compile(r'^\s*(?:add_subdirectory|include|target_sources|add_executable|add_library)\s*\(([^()\n]*)\)',re.M|re.I)
 
+def file_summary(path,source,language):
+    if language=="Python": return {"status":"parsed","python":summarize(source,path)}
+    if language in ("C/C++","shader","CUDA"):
+        return {"status":"lexical_only","includes":[{"name":m[1],"line":source.count("\n",0,m.start())+1} for m in INCLUDE.finditer(source)]}
+    if language=="CMake":
+        return {"status":"lexical_only","build_references":[{"name":token,"line":source.count("\n",0,m.start())+1} for m in BUILD.finditer(source) for token in m[1].split() if re.fullmatch(r"[A-Za-z0-9_./+-]+",token)]}
+    return {"status":"inventory"}
 
-def index(repo, revision="HEAD"):
-    sha, entries, ignored = tree(Path(repo).resolve(), revision)
-    modules = {}
-    parsed = {}
-    files = {}
-    symbols = {}
-    edges = []
-    unresolved = []
-    budget = MAX_SCAN_BYTES
-    for path, (oid, size) in sorted(entries.items()):
-        suffix = PurePosixPath(path).suffix.lower()
-        if suffix not in LANGUAGES:
-            continue
-        if len(files) >= MAX_FILES or size > MAX_FILE_BYTES or size > budget:
-            ignored += 1
-            continue
-        budget -= size
-        info = {"blob": oid, "language": LANGUAGES[suffix], "status": "inventory"}
-        files[path] = info
+def index(repo,revision="HEAD",cache_path=None):
+    repo=Path(repo).resolve()
+    if cache_path is not None:
+        cache_path=Path(cache_path).resolve()
+        if cache_path==repo or repo in cache_path.parents: raise ValueError("Atlas cache must be outside source checkout")
+    cache=FileCache(cache_path) if cache_path is not None else None
+    sha,entries,ignored=tree(repo,revision)
+    files={};modules={};summaries={};edges=[];unresolved=[];lexical={};budget=MAX_SCAN_BYTES
+    hits=misses=0
+    for path,(oid,size) in sorted(entries.items()):
+        p=PurePosixPath(path);lang=LANGUAGES.get(p.suffix.lower())
+        if p.name=="CMakeLists.txt" or p.suffix.lower()==".cmake": lang="CMake"
+        if not lang: continue
+        if len(files)>=MAX_FILES or size>MAX_FILE_BYTES or size>budget:
+            ignored+=1;continue
+        budget-=size
+        info={"blob":oid,"language":lang,"status":"inventory"}
+        files[path]=info
         try:
-            source = read_git(repo, "cat-file", "blob", oid, limit=MAX_FILE_BYTES).decode("utf-8")
-            if suffix == ".py":
-                root = ast.parse(source, filename=path)
-                parsed[path] = root
-                parts = list(PurePosixPath(path).with_suffix("").parts)
-                if parts[-1] == "__init__":
-                    parts.pop()
-                module = ".".join(parts)
-                modules.setdefault(module, []).append(path)
-                info["module"] = module
-                info["status"] = "parsed"
-            elif info["language"] in ("C/C++", "shader", "CUDA"):
-                # Include evidence is lexical, not compiler-resolved.
-                for match in INCLUDE.finditer(source):
-                    target = str(PurePosixPath(path).parent / match[1])
-                    if target in entries:
-                        edges.append({"kind": "quoted_include_candidate", "from": path, "to": target,
-                                      "line": source.count("\n", 0, match.start()) + 1})
-                    else:
-                        unresolved.append({"file": path, "name": match[1], "kind": "include"})
-                info["status"] = "lexical_only"
-        except (UnicodeError, SyntaxError, ValueError, RecursionError) as exc:
-            info.update(status="unparsed", error=str(exc)[:256])
-    definitions = {}
-    for path, root in parsed.items():
-        by_name = {}
-        for node in root.body:
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                ident = f"{path}:{node.lineno}:{node.name}"
-                symbols[ident] = {"file": path, "name": node.name, "line": node.lineno,
-                                  "end": node.end_lineno, "kind": type(node).__name__}
-                by_name.setdefault(node.name, []).append(ident)
-        definitions[path] = by_name
-    for path, root in parsed.items():
-        bindings = {}
-        for node in root.body:
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    targets = modules.get(alias.name, [])
-                    if alias.asname and len(targets) == 1:
-                        bindings.setdefault(alias.asname, []).append((targets[0], None))
-                    if len(targets) == 1:
-                        edges.append({"kind": "import_candidate", "from": path, "to": targets[0], "line": node.lineno})
-            elif isinstance(node, ast.ImportFrom) and node.level == 0:
-                targets = modules.get(node.module or "", [])
-                if len(targets) == 1:
-                    edges.append({"kind": "import_candidate", "from": path, "to": targets[0], "line": node.lineno})
-                    for alias in node.names:
-                        if alias.name != "*":
-                            bindings.setdefault(alias.asname or alias.name, []).append((targets[0], alias.name))
-        for node in root.body:
-            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                continue
-            origin = f"{path}:{node.lineno}:{node.name}"
-            for call in (n for n in ast.walk(node) if isinstance(n, ast.Call)):
-                name = ast.unparse(call.func)
-                candidates = []
-                if isinstance(call.func, ast.Name):
-                    candidates += definitions[path].get(name, [])
-                    for target, symbol in bindings.get(name, []):
-                        candidates += definitions[target].get(symbol, [])
-                elif isinstance(call.func, ast.Attribute) and isinstance(call.func.value, ast.Name):
-                    for target, symbol in bindings.get(call.func.value.id, []):
-                        if symbol is None:
-                            candidates += definitions[target].get(call.func.attr, [])
-                if len(candidates) == 1:
-                    edges.append({"kind": "static_call_candidate", "from": origin, "to": candidates[0], "line": call.lineno})
-                else:
-                    unresolved.append({"file": path, "name": name, "kind": "call", "line": call.lineno})
-    return {"schema": 1, "revision": sha, "files": files, "symbols": symbols, "edges": edges,
-            "unresolved": unresolved, "ignored": ignored,
-            "limitations": ["Python top-level definitions and static candidate bindings only; shadowing, relative imports and dynamic dispatch are not resolved.",
-                            "C/C++ and shader includes are lexical candidates, not compiler semantics.",
-                            "Call candidates cannot authorize semantics-changing rewrites."]}
+            summary=cache.get(path,oid) if cache else None
+            if summary is None:
+                misses+=1
+                source=read_git(repo,"cat-file","blob",oid,limit=MAX_FILE_BYTES).decode("utf-8")
+                summary=file_summary(path,source,lang)
+                if cache: cache.put(path,oid,summary)
+            else: hits+=1
+            info["status"]=summary["status"]
+            if lang=="Python" and info["status"]=="parsed":
+                parts=list(p.with_suffix("").parts)
+                if parts[-1]=="__init__": parts.pop()
+                module=".".join(parts)
+                modules.setdefault(module,[]).append(path);info["module"]=module
+                summaries[path]=summary["python"]
+            else: lexical[path]=summary
+        except (UnicodeError,SyntaxError,ValueError,RecursionError) as exc:
+            info.update(status="unparsed",error=str(exc)[:256])
+    symbols,python_edges,unknown=resolve(summaries,modules,files)
+    edges.extend(python_edges);unresolved.extend(unknown)
+    for path,s in lexical.items():
+        for item in s.get("includes",[])+s.get("build_references",[]):
+            name=item["name"];target=posixpath.normpath(str(PurePosixPath(path).parent/name))
+            if target not in files and target+"/CMakeLists.txt" in files: target+="/CMakeLists.txt"
+            if target in files:
+                edges.append({"kind":"quoted_include_candidate" if "includes" in s else "build_reference_candidate","from":path,"to":target,"line":item["line"]})
+            elif "includes" in s:
+                unresolved.append({"file":path,"kind":"include","name":name,"line":item["line"]})
+    return {"schema":2,"revision":sha,"files":files,"symbols":symbols,"edges":edges,"unresolved":unresolved,
+            "accesses":[a for s in summaries.values() for a in s["accesses"]],"ignored":ignored,
+            "cache":{"hits":hits,"misses":misses,"enabled":cache is not None},
+            "limitations":["Python lexical binding candidates; dynamic execution, rebinding and unresolved dispatch prevent equivalence claims.",
+                           "Read/write sets are not path-sensitive reaching definitions.",
+                           "C/C++ and shader includes and CMake references are lexical; compiler semantics are collected separately.",
+                           "All cross-file bindings are recomputed after a revision change; call candidates cannot authorize rewrites."]}
