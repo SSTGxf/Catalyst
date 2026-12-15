@@ -119,7 +119,7 @@ def replay(exe,args,plan,*,presentmon=None,csv=None,frames=None):
                 wait_until(proc,desk,time.monotonic()+.05,plan["size"])
             if capture.returncode or not Path(csv).is_file() or not Path(csv).stat().st_size:
                 raise RuntimeError("PresentMon capture failed")
-        return {"status":"completed","recorded_seconds":plan["seconds"],"frames":len(plan["checkpoints"]) if frames else 0}
+        return {"status":"completed","pid":proc.pid,"recorded_seconds":plan["seconds"],"frames":len(plan["checkpoints"]) if frames else 0}
     finally:
         if capture and capture.poll() is None:
             capture.kill(); capture.wait(timeout=5)

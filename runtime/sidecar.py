@@ -94,6 +94,9 @@ def run(config,plan,output):
                                "Game replay and sidecar focus require physical qualification."]}
         if result["game"]["status"]!="measured" or result["sidecar"]["status"]!="measured":
             result["status"]="unverified"
+        result["artifacts"]={name:file_sha(root/name) for name in ("presentmon.csv","producer.csv")}
+        if (root/"producer.csv.content.csv").is_file():
+            result["artifacts"]["producer.csv.content.csv"]=file_sha(root/"producer.csv.content.csv")
         return result
     finally:
         stop(cap);stop(side_proc)
