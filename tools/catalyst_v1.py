@@ -1,0 +1,59 @@
+"""Development CLI for Catalyst v1 modules. Existing Catalyst CLI is unchanged."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import sys
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+
+
+def read(path):
+    p=Path(path)
+    if p.stat().st_size>32*1024*1024:
+        raise ValueError("Input exceeds size limit")
+    return json.loads(p.read_text(encoding="utf-8"))
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    sub=p.add_subparsers(dest="command",required=True)
+    a=sub.add_parser("index");a.add_argument("repo");a.add_argument("--revision",default="HEAD")
+    a=sub.add_parser("native-ast");a.add_argument("ast")
+    a=sub.add_parser("diagnose");a.add_argument("baseline");a.add_argument("candidate")
+    a=sub.add_parser("display");a.add_argument("csv");a.add_argument("--pid",type=int,required=True);a.add_argument("--swap-chain")
+    a=sub.add_parser("preflight");a.add_argument("plan");a.add_argument("--approve-sha256",required=True)
+    a=sub.add_parser("gate");a.add_argument("baseline");a.add_argument("candidate");a.add_argument("policy")
+    a=sub.add_parser("hash-plan");a.add_argument("plan")
+    for a in sub.choices.values(): a.add_argument("--report")
+    args=p.parse_args()
+    if args.command=="index":
+        from analysis.atlas import index
+        result=index(args.repo,args.revision)
+    elif args.command=="native-ast":
+        from analysis.native_graph import import_ast
+        result=import_ast(args.ast)
+    elif args.command=="diagnose":
+        from analysis.cortex import plan
+        result=plan(read(args.baseline),read(args.candidate))
+    elif args.command=="display":
+        from profiling.gpu.display import analyze
+        result=analyze(args.csv,args.pid,args.swap_chain)
+    elif args.command=="preflight":
+        from runtime.hardware_job import load_plan,preflight
+        plan,sha=load_plan(args.plan,args.approve_sha256)
+        result=preflight(plan);result["plan_sha256"]=sha
+    elif args.command=="gate":
+        from validation.physical import evaluate
+        result=evaluate(read(args.baseline),read(args.candidate),read(args.policy))
+    else:
+        result={"sha256":hashlib.sha256(Path(args.plan).read_bytes()).hexdigest()}
+    text=json.dumps(result,indent=2,allow_nan=False)+"\n"
+    if args.report:
+        with Path(args.report).open("x",encoding="utf-8") as f: f.write(text)
+    else: print(text,end="")
+    return 2 if result.get("status") in ("failed","blocked","unverified","needs_evidence") else 0
+
+
+if __name__=="__main__":
+    raise SystemExit(main())
