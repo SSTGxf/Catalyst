@@ -26,6 +26,7 @@ def main():
     a=sub.add_parser("correlate");a.add_argument("csv");a.add_argument("trace");a.add_argument("--pid",type=int,required=True);a.add_argument("--swap-chain");a.add_argument("--content")
     a=sub.add_parser("sidecar");a.add_argument("config");a.add_argument("plan");a.add_argument("output");a.add_argument("--approve-sha256",required=True)
     a=sub.add_parser("physical-compare");a.add_argument("config");a.add_argument("plan");a.add_argument("output");a.add_argument("--approve-sha256",required=True)
+    a=sub.add_parser("build-compare");a.add_argument("config");a.add_argument("plan");a.add_argument("output");a.add_argument("--approve-sha256",required=True)
     a=sub.add_parser("preflight");a.add_argument("plan");a.add_argument("--approve-sha256",required=True)
     a=sub.add_parser("gate");a.add_argument("baseline");a.add_argument("candidate");a.add_argument("policy")
     a=sub.add_parser("hash-plan");a.add_argument("plan")
@@ -58,8 +59,11 @@ def main():
         approval=hashlib.sha256(raw+b"\0"+plan_raw).hexdigest()
         if approval!=args.approve_sha256: raise ValueError("Sidecar config and replay approval hash mismatch")
         result=run(json.loads(raw),json.loads(plan_raw),args.output)
-    elif args.command=="physical-compare":
-        from runtime.physical_compare import compare
+    elif args.command in ("physical-compare","build-compare"):
+        if args.command=="build-compare":
+            from runtime.revision_build import build_and_compare as compare
+        else:
+            from runtime.physical_compare import compare
         raw=Path(args.config).read_bytes();plan_raw=Path(args.plan).read_bytes()
         if len(raw)>1024*1024 or len(plan_raw)>2*1024*1024: raise ValueError("Approved input exceeds size budget")
         if hashlib.sha256(raw+b"\0"+plan_raw).hexdigest()!=args.approve_sha256: raise ValueError("Comparison approval hash mismatch")

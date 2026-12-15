@@ -13,3 +13,11 @@ Run the approved pass:
     python tools/catalyst_v1.py sidecar sidecar.json replay.json new-capture-dir --approve-sha256 HASH --report new-capture.json
 
 F12 aborts foreground replay. Root processes are stopped; child process containment is not implemented. This prototype does not run unattended, upload evidence, select GPUs by verified workload identity or automatically approve candidates. Keep raw ETW and logs local; they may contain process names. Verify exact hardware identity, correctness, workload repeatability and independent confirmation before using physical gates. ETW is not optical proof. The v1.0 scope ledger lists remaining required work.
+
+## Repeated comparisons and pinned builds
+
+`physical-compare` accepts baseline and candidate sidecar configurations with identical common settings, distinct executable hashes, captures and confirmation_captures (5–20 each), exact Windows devices, native_reference, and metric policy. Required metrics: displayed_fps, generated_displayed_fps, dropped_fraction, display_p95_ms; optional game_displayed_fps. Each policy entry must specify direction, absolute, max_regression_percent and max_relative_mad. A minimum generation rate above zero is mandatory. Failed or unstable data does not advance to confirmation.
+
+`build-compare` accepts an absolute local repo, full baseline and candidate commit hashes, reviewed build/test argv arrays, a repository-relative .exe artifact, timeout_seconds, common sidecar replay fields (excluding executable and hash), and comparison settings (excluding baseline/candidate). It builds both revisions in detached worktrees in a new clone, hashes the built executables, then runs the same physical comparison. The original checkout is untouched by the orchestrator. This is not a security sandbox; build/test commands are trusted code. Output trees and raw evidence are retained for review. Neither mode publishes or promotes code. Both use the exact config + NUL + replay approval hash described above.
+
+The result `review_required` means both display-metric phases passed. It does not certify adapter execution, scene repeatability, interpolation correctness, or release readiness. The hardware and visual gates still need independent qualification.
