@@ -20,6 +20,7 @@ def main():
     sub=p.add_subparsers(dest="command",required=True)
     a=sub.add_parser("index");a.add_argument("repo");a.add_argument("--revision",default="HEAD")
     a=sub.add_parser("native-ast");a.add_argument("ast")
+    a=sub.add_parser("revision-search");a.add_argument("repo");a.add_argument("good");a.add_argument("bad");a.add_argument("--classifications")
     a=sub.add_parser("diagnose");a.add_argument("baseline");a.add_argument("candidate")
     a=sub.add_parser("display");a.add_argument("csv");a.add_argument("--pid",type=int,required=True);a.add_argument("--swap-chain")
     a=sub.add_parser("correlate");a.add_argument("csv");a.add_argument("trace");a.add_argument("--pid",type=int,required=True);a.add_argument("--swap-chain");a.add_argument("--content")
@@ -35,6 +36,11 @@ def main():
     elif args.command=="native-ast":
         from analysis.native_graph import import_ast
         result=import_ast(args.ast)
+    elif args.command=="revision-search":
+        from analysis.revision_search import history,next_experiment
+        revisions=history(args.repo,args.good,args.bad)
+        result=next_experiment(revisions,read(args.classifications) if args.classifications else {})
+        result["revisions"]=revisions
     elif args.command=="diagnose":
         from analysis.cortex import plan
         result=plan(read(args.baseline),read(args.candidate))
