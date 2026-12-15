@@ -29,6 +29,9 @@ def main(argv=None):
     a=sub.add_parser("repair-plan");a.add_argument("repo");a.add_argument("good");a.add_argument("current");a.add_argument("paths",nargs="+");a.add_argument("--max-candidates",type=int,default=24)
     a=sub.add_parser("revision-run");a.add_argument("repo");a.add_argument("spec");a.add_argument("config");a.add_argument("output");a.add_argument("--approve-sha256",required=True);a.add_argument("--stop-file")
     a=sub.add_parser("revision-search");a.add_argument("repo");a.add_argument("good");a.add_argument("bad");a.add_argument("--classifications")
+    a=sub.add_parser("line-probe");a.add_argument("repo");a.add_argument("revision");a.add_argument("script");a.add_argument("--args",default="[]");a.add_argument("--timeout",type=int,default=60);a.add_argument("--approve-sha256",required=True)
+    a=sub.add_parser("feedback-record");a.add_argument("database");a.add_argument("scope");a.add_argument("hypothesis");a.add_argument("evidence")
+    a=sub.add_parser("feedback-rank");a.add_argument("database");a.add_argument("scope");a.add_argument("baseline");a.add_argument("candidate")
     a=sub.add_parser("diagnose");a.add_argument("baseline");a.add_argument("candidate")
     a=sub.add_parser("display");a.add_argument("csv");a.add_argument("--pid",type=int,required=True);a.add_argument("--swap-chain")
     a=sub.add_parser("correlate");a.add_argument("csv");a.add_argument("trace");a.add_argument("--pid",type=int,required=True);a.add_argument("--swap-chain");a.add_argument("--content")
@@ -84,6 +87,19 @@ def main(argv=None):
         revisions=history(args.repo,args.good,args.bad)
         result=next_experiment(revisions,read(args.classifications) if args.classifications else {})
         result["revisions"]=revisions
+    elif args.command=="line-probe":
+        from profiling.line_probe import probe
+        spec={"repo":str(Path(args.repo).resolve()),"revision":args.revision,"script":args.script,"args":json.loads(args.args),"timeout":args.timeout}
+        import re
+        if not re.fullmatch(r"[0-9a-f]{40}",args.revision): raise ValueError("Use a full pinned revision")
+        digest=hashlib.sha256(json.dumps(spec,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+        if digest!=args.approve_sha256: raise ValueError("Line instrumentation approval mismatch; expected "+digest)
+        result=probe(spec["repo"],spec["revision"],spec["script"],spec["args"],spec["timeout"])
+    elif args.command in ("feedback-record","feedback-rank"):
+        from analysis.archive import Archive
+        from analysis.feedback import record,rank
+        archive=Archive(args.database);scope=read(args.scope)
+        result={"digest":record(archive,scope,args.hypothesis,read(args.evidence))} if args.command=="feedback-record" else rank(archive,scope,read(args.baseline),read(args.candidate))
     elif args.command=="diagnose":
         from analysis.cortex import plan
         result=plan(read(args.baseline),read(args.candidate))
