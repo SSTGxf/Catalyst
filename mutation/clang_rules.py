@@ -7,10 +7,11 @@ import subprocess
 import tempfile
 
 MARK="// catalyst:unsigned-div"
-def unsigned_div_sites(path,text,Edit,automatic=False):
+def unsigned_div_sites(path,text,Edit,automatic=False,multiply=False):
     # Deliberately limited to standalone ASCII C++ TUs. No macros or includes.
     if (not automatic and MARK not in text) or not text.isascii() or "#" in text or len(text)>64000: return
-    if automatic and not re.search(r"\b[A-Za-z_]\w*\s*[/%]\s*[1-9]\d*[uU]\b",text): return
+    operators=r"[*]" if multiply else r"[/%]"
+    if automatic and not re.search(r"\b[A-Za-z_]\w*\s*"+operators+r"\s*[1-9]\d*[uU]\b",text): return
     if Path(path).suffix.lower() not in (".cpp",".cc",".cxx"): return
     clang=shutil.which("clang++")
     if not clang: return
@@ -34,7 +35,7 @@ def unsigned_div_sites(path,text,Edit,automatic=False):
         for child in node.get("inner",[]): yield from walk(child)
     edits={}
     for n in walk(root):
-        if n.get("kind")!="BinaryOperator" or n.get("opcode") not in (("/", "%") if automatic else ("/",)) or n.get("type",{}).get("qualType")!="unsigned int": continue
+        if n.get("kind")!="BinaryOperator" or n.get("opcode") not in (("*",) if multiply else (("/", "%") if automatic else ("/",))) or n.get("type",{}).get("qualType")!="unsigned int": continue
         children=n.get("inner",[])
         if len(children)!=2: continue
         lhs,rhs=children
@@ -51,12 +52,13 @@ def unsigned_div_sites(path,text,Edit,automatic=False):
         end+=size
         i=next((i for i in marked if offsets[i]<=start<end<=offsets[i]+len(lines[i])),None)
         if i is None: continue
-        match=re.fullmatch(r"([A-Za-z_][A-Za-z_0-9]*)\s*([/%])\s*([1-9][0-9]*)[uU]",text[start:end])
+        match=re.fullmatch(r"([A-Za-z_][A-Za-z_0-9]*)\s*([/%*])\s*([1-9][0-9]*)[uU]",text[start:end])
         if not match or int(match[3])!=divisor or match[2]!=n["opcode"]: continue
-        op=" >> "+str(divisor.bit_length()-1) if n["opcode"]=="/" else " & "+str(divisor-1)
+        op=" >> "+str(divisor.bit_length()-1) if n["opcode"] in ("/","*") else " & "+str(divisor-1)
+        if multiply: op=" << "+str(divisor.bit_length()-1)
         replacement=text[offsets[i]:start]+"("+match[1]+op+"u)"+text[end:offsets[i]+len(lines[i])]
         # Reject ambiguous multiple edits at one marked line.
         if i in edits: edits[i]=None
-        else: edits[i]=Edit(path,("cpp_auto_unsigned_pow2_"+("shift" if n["opcode"]=="/" else "mask")) if automatic else "cpp_unsigned_div_pow2_shift",i+1 if automatic else i,i,i+1,(replacement,))
+        else: edits[i]=Edit(path,"cpp_auto_unsigned_mul_pow2_shift" if multiply else ("cpp_auto_unsigned_pow2_"+("shift" if n["opcode"]=="/" else "mask")) if automatic else "cpp_unsigned_div_pow2_shift",i+1 if automatic else i,i,i+1,(replacement,))
     for i in sorted(edits):
         if edits[i] is not None: yield edits[i]

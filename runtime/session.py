@@ -80,15 +80,18 @@ def record(exe,args,path,seconds=30,warmup=10,startup=5):
         return plan
     finally: cleanup(proc,desk)
 
-def replay(exe,args,plan,*,presentmon=None,csv=None,frames=None):
+def replay(exe,args,plan,*,presentmon=None,csv=None,frames=None,contain=False):
     validate(plan)
     if bool(presentmon)!=bool(csv): raise ValueError("PresentMon and CSV must be paired")
     if presentmon and frames: raise ValueError("Capture frames in a separate pass")
     if csv and Path(csv).exists(): raise ValueError("CSV already exists")
     if frames: Path(frames).mkdir(parents=True,exist_ok=False)
     pm=executable(presentmon) if presentmon else None
+    from .containment import ProcessJobs
+    jobs=ProcessJobs()
     proc=launch(exe,args); desk=None; capture=None
     try:
+        if contain: jobs.attach(proc)
         desk=Desktop(proc.pid); desk.acquire(proc)
         wait_until(proc,desk,time.monotonic()+plan["startup_seconds"],plan["size"])
         if any(desk.down(k) for k in (*KEYS,1,2)): raise RuntimeError("Release physical controls before replay")
@@ -111,6 +114,7 @@ def replay(exe,args,plan,*,presentmon=None,csv=None,frames=None):
                     str(plan["seconds"]-plan["warmup_seconds"]),"--terminate_after_timed","--no_console_stats"],
                     stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
                     creationflags=subprocess.CREATE_NO_WINDOW)
+                if contain: jobs.attach(capture)
         wait_until(proc,desk,start+plan["seconds"],plan["size"])
         if capture:
             deadline=time.monotonic()+10
@@ -119,8 +123,11 @@ def replay(exe,args,plan,*,presentmon=None,csv=None,frames=None):
                 wait_until(proc,desk,time.monotonic()+.05,plan["size"])
             if capture.returncode or not Path(csv).is_file() or not Path(csv).stat().st_size:
                 raise RuntimeError("PresentMon capture failed")
-        return {"status":"completed","recorded_seconds":plan["seconds"],"frames":len(plan["checkpoints"]) if frames else 0}
+        return {"status":"completed","pid":proc.pid,"recorded_seconds":plan["seconds"],"frames":len(plan["checkpoints"]) if frames else 0}
     finally:
-        if capture and capture.poll() is None:
-            capture.kill(); capture.wait(timeout=5)
-        cleanup(proc,desk)
+        try:
+            if capture and capture.poll() is None:
+                capture.kill(); capture.wait(timeout=5)
+            cleanup(proc,desk)
+        finally:
+            jobs.close()

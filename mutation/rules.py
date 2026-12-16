@@ -22,7 +22,7 @@ class Edit:
     stop: int
     replacement_lines: tuple
 
-RULES = ("cpp_unroll", "python_range_sum", "glsl_define", "cpp_define", "hlsl_define", "cpp_constexpr", "python_int", "glsl_lds_padding", "python_auto_range_sum", "python_auto_copy_len", "python_auto_invariant", "cpp_simd_hint", "cpp_cache_block", "cmake_compiler_option", "cmake_ipo", "cpp_unsigned_div_pow2", "cmake_pgo", "sdk_literal", "cmake_auto_native", "cpp_auto_unsigned_pow2", "cmake_auto_shader")
+RULES = ("cpp_unroll", "python_range_sum", "glsl_define", "cpp_define", "hlsl_define", "cpp_constexpr", "python_int", "glsl_lds_padding", "python_auto_range_sum", "python_auto_copy_len", "python_auto_invariant", "cpp_simd_hint", "cpp_cache_block", "cmake_compiler_option", "cmake_ipo", "cpp_unsigned_div_pow2", "cmake_pgo", "sdk_literal", "cmake_auto_native", "cpp_auto_unsigned_pow2", "cmake_auto_shader", "python_auto_stepped_sum", "cpp_auto_unsigned_mul_pow2", "python_auto_copy_membership")
 CPP = {".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".hh"}
 
 def _python_comments(text):
@@ -59,12 +59,21 @@ def generate_edits(path, original, rules):
     if "cmake_auto_shader" in rules:
         from .native_auto import shader_sites
         yield from shader_sites(path,text,Edit)
+    if suffix in CPP and "cpp_auto_unsigned_mul_pow2" in rules:
+        from .clang_rules import unsigned_div_sites
+        yield from unsigned_div_sites(path,text,Edit,automatic=True,multiply=True)
     if suffix in CPP and "cpp_auto_unsigned_pow2" in rules:
         from .clang_rules import unsigned_div_sites
         yield from unsigned_div_sites(path,text,Edit,automatic=True)
     if suffix in CPP and "cpp_unsigned_div_pow2" in rules:
         from .clang_rules import unsigned_div_sites
         yield from unsigned_div_sites(path,text,Edit)
+    if suffix==".py" and "python_auto_copy_membership" in rules:
+        from .semantic_python import copy_membership_sites
+        yield from copy_membership_sites(path,text,Edit)
+    if suffix==".py" and "python_auto_stepped_sum" in rules:
+        from .semantic_python import sites as stepped_sites
+        yield from stepped_sites(path,text,Edit)
     if suffix==".py" and "python_auto_range_sum" in rules:
         from .automatic import range_sum_sites
         yield from range_sum_sites(path,text,Edit)

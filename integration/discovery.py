@@ -191,7 +191,7 @@ def discover(repo,baseline="HEAD",benchmark=None,build_system=None,compiler_cach
     for path,source in scanned.items():
         if PurePosixPath(path).suffix.lower() not in LANGUAGES and PurePosixPath(path).name!="CMakeLists.txt":
             continue
-        for edit in generate_edits(path,source,[r for r in RULES if r not in ("glsl_lds_padding","cmake_auto_native","cmake_auto_shader","cpp_auto_unsigned_pow2") and not r.startswith("python_auto_")]):
+        for edit in generate_edits(path,source,[r for r in RULES if r not in ("glsl_lds_padding","cmake_auto_native","cmake_auto_shader","cpp_auto_unsigned_pow2","cpp_auto_unsigned_mul_pow2") and not r.startswith("python_auto_")]):
             if len(marked)>=1024:
                 truncated=True
                 break
@@ -283,7 +283,7 @@ def discover(repo,baseline="HEAD",benchmark=None,build_system=None,compiler_cach
     if autonomous and config:
         for path,source in scanned.items():
             suffix=PurePosixPath(path).suffix.lower()
-            rules=["cpp_auto_unsigned_pow2"] if suffix in CPP else ["cmake_auto_shader"] if gpu and PurePosixPath(path).name=="CMakeLists.txt" else []
+            rules=["cpp_auto_unsigned_pow2","cpp_auto_unsigned_mul_pow2"] if suffix in CPP else ["cmake_auto_shader"] if gpu and PurePosixPath(path).name=="CMakeLists.txt" else []
             if not rules: continue
             for edit in generate_edits(path,source,rules):
                 if len(automatic)+len(marked)<1024: automatic.append({"path":path,"line":edit.line,"rule":edit.rule})

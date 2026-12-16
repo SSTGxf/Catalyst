@@ -1,0 +1,104 @@
+{
+  "repo": "C:/REPLACE/SplitFrame",
+  "baseline": "REPLACE_WITH_FULL_BASELINE_COMMIT",
+  "candidate": "REPLACE_WITH_FULL_CANDIDATE_COMMIT",
+  "build": [
+    [
+      "cmake",
+      "-S",
+      ".",
+      "-B",
+      "build",
+      "-A",
+      "x64"
+    ],
+    [
+      "cmake",
+      "--build",
+      "build",
+      "--config",
+      "Release"
+    ]
+  ],
+  "test": [
+    [
+      "ctest",
+      "--test-dir",
+      "build",
+      "-C",
+      "Release",
+      "--output-on-failure",
+      "--no-tests=error"
+    ]
+  ],
+  "artifact": "build/Release/Mirage.exe",
+  "timeout_seconds": 300,
+  "common": {
+    "game": "C:/REPLACE/azimuth.exe",
+    "game_args": [],
+    "game_sha256": "REPLACE_WITH_GAME_SHA256",
+    "sidecar_args": [
+      "--hwnd",
+      "{hwnd}",
+      "--present-trace",
+      "{trace}",
+      "--stop-event",
+      "{stop_event}",
+      "--source",
+      "REPLACE_SOURCE_INDEX",
+      "--fg",
+      "REPLACE_FG_INDEX",
+      "--multiplier",
+      "2",
+      "--fermi-native",
+      "--fermi-cache",
+      "--transfer-height",
+      "540",
+      "--vsync"
+    ],
+    "presentmon": "C:/REPLACE/PresentMon.exe",
+    "presentmon_sha256": "REPLACE_WITH_PRESENTMON_SHA256",
+    "sidecar_warmup": 5
+  },
+  "comparison": {
+    "captures": 5,
+    "confirmation_captures": 5,
+    "devices": [
+      "AMD Radeon RX 5700 XT",
+      "NVIDIA GeForce GTX 570"
+    ],
+    "native_reference": true,
+    "policy": {
+      "displayed_fps": {
+        "direction": "higher",
+        "absolute": 30,
+        "max_regression_percent": 5,
+        "max_relative_mad": 0.05
+      },
+      "generated_displayed_fps": {
+        "direction": "higher",
+        "absolute": 10,
+        "max_regression_percent": 5,
+        "max_relative_mad": 0.05
+      },
+      "dropped_fraction": {
+        "direction": "lower",
+        "absolute": 0.1,
+        "max_regression_percent": 5,
+        "max_relative_mad": 0.05
+      },
+      "display_p95_ms": {
+        "direction": "lower",
+        "absolute": 50,
+        "max_regression_percent": 5,
+        "max_relative_mad": 0.05
+      },
+      "game_displayed_fps": {
+        "direction": "higher",
+        "absolute": 15,
+        "max_regression_percent": 5,
+        "max_relative_mad": 0.05
+      }
+    }
+  }
+}
