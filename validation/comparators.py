@@ -107,5 +107,6 @@ def image(left, right, case):
             "max_changed_fraction": case["max_changed_fraction"]}
 
 from .sequence import compare_sequence
+from .masked import masked_text
 
-COMPARATORS = {"exact": exact, "numeric": numeric, "image": image, "image_sequence": compare_sequence}
+COMPARATORS = {"exact": exact, "numeric": numeric, "image": image, "image_sequence": compare_sequence, "masked_text": masked_text}

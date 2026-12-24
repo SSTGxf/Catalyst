@@ -1013,6 +1013,8 @@ class Studio(QMainWindow):
         self.resume_button=action(optimizer,"Resume selected run",lambda:self.optimize(resume=True))
         self.optimizer_button=action(optimizer,"Optimize",lambda:self.optimize())
         self.optimizer_button.setObjectName("primary")
+        self.autonomous_button=action(optimizer,"Run fully autonomously",self.run_autonomous)
+        self.autonomous_button.setToolTip("Catalyst configures, optimizes, verifies and repeats without further approvals")
         optimizer_results.addWidget(label("Experiment queue","section"))
         queue_row=QHBoxLayout()
         self.enqueue_button=action(queue_row,"Queue reviewed project",self.enqueue_project)
@@ -1171,6 +1173,7 @@ class Studio(QMainWindow):
         self.atlas_button.setEnabled(bool(self.project) and not busy and not self.queue_running)
         self.cortex_button.setEnabled(bool(self.project) and not busy and not self.queue_running)
         self.forge_button.setEnabled(bool(self.project) and not busy and not self.queue_running)
+        self.autonomous_button.setEnabled(bool(self.project) and not busy and not self.queue_running)
         self.edit_button.setEnabled(bool(self.project) and not busy and not self.queue_running)
         self.open_button.setEnabled(bool(self.project) and not busy and not self.queue_running)
         self.source_button.setEnabled(bool(self.project) and not busy and not self.queue_running)
@@ -1189,7 +1192,7 @@ class Studio(QMainWindow):
         self.profile_button.setEnabled(bool(self.project and self.project.get("config")) and not busy and not self.queue_running)
         self.use_profile.setEnabled(bool(self.project and self.project.get("profile_report")) and not busy)
         self.resume_button.setEnabled(bool(self.folder and (self.folder/"patches"/"recovery-state.json").is_file() and (self.folder/"run.json").is_file()) and not busy and not self.queue_running)
-        stop_path=(self.folder/"stop.request") if self.mode=="Optimization" and self.folder is not None else getattr(self,"cortex_stop",None) if self.mode in ("Cortex","Forge") else None
+        stop_path=(self.folder/"stop.request") if self.mode=="Optimization" and self.folder is not None else getattr(self,"cortex_stop",None) if self.mode in ("Cortex","Forge","Autonomous") else None
         self.stop_button.setEnabled(busy and not self.pending_launch and stop_path is not None and not stop_path.exists())
         self.export_patch_button.setEnabled(bool(self.run_data.get("completed")) and not busy)
         self.publish_button.setEnabled(bool(self.run_data.get("completed") and self.project and
@@ -1440,6 +1443,25 @@ class Studio(QMainWindow):
             self.launch("Runtime",["--runtime-compare",str(config),"--report",str(report)])
         except (OSError,ValueError) as exc: self.car_result.setPlainText(str(exc))
 
+    def run_autonomous(self):
+        """One confirmation starts the whole session; the engine needs no scan or configuration first."""
+        if self.mode or self.queue_running or not self.project or self.proc.state()!=QProcess.ProcessState.NotRunning: return
+        p=self.project
+        try:
+            from integration.discovery import tree
+            sha,_,_=tree(p["repo"],self.baseline_input.text().strip() or "HEAD")
+            if QMessageBox.question(self,"Start autonomous session",p["name"]+" · "+sha[:12]+"\n\nCatalyst will run this project's own build, test and benchmark commands with your permissions, "
+                "choose and verify changes, and repeat until nothing improves. It works in a private copy and never pushes or edits your files. Only start this for code you trust.")!=QMessageBox.StandardButton.Yes: return
+            folder=self.store/"autonomy"/p["id"];folder.mkdir(parents=True,exist_ok=True)
+            run=uuid.uuid4().hex
+            self.cortex_stop=folder/(run+".stop")
+            args=["--v1","auto",p["repo"],"--revision",sha,"--output",str(folder/sha[:12]),"--stop-file",str(self.cortex_stop),"--report",str(folder/(run+".json"))]
+            if self.time_limit.value(): args+=["--max-wall-seconds",str(max(60,self.time_limit.value()))]
+            self.navigate("Live Monitor")
+            self.launch("Autonomous",args)
+        except (OSError,ValueError,RuntimeError,KeyError) as exc:
+            QMessageBox.warning(self,"Autonomous session not started",str(exc))
+
     def run_forge(self):
         if self.mode or self.queue_running or not self.project: return
         try:
@@ -1675,7 +1697,7 @@ class Studio(QMainWindow):
             QMessageBox.warning(self,"Configuration not saved",str(exc))
 
     def request_stop(self):
-        if self.mode in ("Cortex","Forge") and getattr(self,"cortex_stop",None):
+        if self.mode in ("Cortex","Forge","Autonomous") and getattr(self,"cortex_stop",None):
             try: self.cortex_stop.touch()
             except OSError as exc:
                 QMessageBox.warning(self,"Stop request failed",str(exc));return

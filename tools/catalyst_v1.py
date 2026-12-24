@@ -22,6 +22,12 @@ def main(argv=None):
     a=sub.add_parser("forge-run");a.add_argument("spec");a.add_argument("output");a.add_argument("--approve-sha256",required=True);a.add_argument("--stop-file")
     a=sub.add_parser("optimize-plan");a.add_argument("repo");a.add_argument("revision");a.add_argument("config");a.add_argument("--project",required=True);a.add_argument("--environment",required=True)
     a=sub.add_parser("optimize-run");a.add_argument("plan");a.add_argument("output");a.add_argument("archive");a.add_argument("--approve-sha256",required=True);a.add_argument("--stop-file")
+    a=sub.add_parser("auto",help="Fully autonomous optimization of one trusted local Git repository")
+    a.add_argument("repo");a.add_argument("--output");a.add_argument("--revision",default="HEAD");a.add_argument("--config")
+    a.add_argument("--branch",help="Also create this NEW local branch with the qualified result")
+    a.add_argument("--max-generations",type=int);a.add_argument("--max-wall-seconds",type=int);a.add_argument("--max-recoveries",type=int)
+    a.add_argument("--stop-file");a.add_argument("--watch",action="store_true",help="Keep running and optimize each new commit")
+    a.add_argument("--poll-seconds",type=int,default=60)
     a=sub.add_parser("index");a.add_argument("repo");a.add_argument("--revision",default="HEAD");a.add_argument("--cache");a.add_argument("--native-collection")
     a=sub.add_parser("native-collect");a.add_argument("config");a.add_argument("output");a.add_argument("--approve-sha256",required=True)
     a=sub.add_parser("shader-ir");a.add_argument("disassembly")
@@ -60,7 +66,12 @@ def main(argv=None):
     a=sub.add_parser("hash-plan");a.add_argument("plan")
     for a in sub.choices.values(): a.add_argument("--report")
     args=p.parse_args(argv)
-    if args.command=="forge-plan":
+    if args.command=="auto":
+        from analysis import autonomy
+        options=dict(revision=args.revision,config=args.config,branch=args.branch,stop_file=args.stop_file,progress=autonomy.console,
+                     limits={"max_generations":args.max_generations,"max_wall_seconds":args.max_wall_seconds,"max_recoveries":args.max_recoveries})
+        result=autonomy.watch(args.repo,args.output,poll_seconds=args.poll_seconds,**options) if args.watch else autonomy.run(args.repo,args.output,**options)
+    elif args.command=="forge-plan":
         from mutation.forge_runner import preview
         result=preview(read(args.spec))
     elif args.command=="forge-run":

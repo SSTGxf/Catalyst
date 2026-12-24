@@ -6,7 +6,7 @@ from pathlib import Path
 from .model import read_json, load_run, number, visual_parity
 from .native_results import summarize
 
-MODES = ("Optimization", "Benchmark", "Runtime", "Discovery", "Profile", "Import", "Publish", "Comparison", "Repository", "PR Status", "Release", "Artifact", "Legacy native", "Code Intelligence", "Physical Validation", "Cortex", "Forge")
+MODES = ("Optimization", "Benchmark", "Runtime", "Discovery", "Profile", "Import", "Publish", "Comparison", "Repository", "PR Status", "Release", "Artifact", "Legacy native", "Code Intelligence", "Physical Validation", "Cortex", "Forge", "Autonomous")
 
 def save(store, entry):
     root = Path(store)/"dashboard-runs"
@@ -22,7 +22,7 @@ def begin(store, mode, args, project):
     path = arg("--report") or arg("--runtime-record")
     if mode == "Discovery": path = str(Path(arg("--plan-dir"))/"discovery.json")
     if mode == "Import": path = str(Path(arg("--import-dir"))/"import.json")
-    target = project.get("name","") if mode in ("Optimization","Discovery","Profile","Code Intelligence","Physical Validation","Cortex","Forge") else ""
+    target = project.get("name","") if mode in ("Optimization","Discovery","Profile","Code Intelligence","Physical Validation","Cortex","Forge","Autonomous") else ""
     if mode == "Import": target = arg("--import-source")
     if mode == "Publish": target = arg("--publish-repository")
     if mode == "Runtime": target = "Replay recording" if "--runtime-record" in args else "Game comparison"
@@ -141,6 +141,13 @@ def details(entry):
         row("Symbol candidates",len(r.get("symbols",{})))
         row("Dependency and call candidates",len(r.get("edges",[])))
         row("Unresolved references",len(r.get("unresolved",[])),note="Not complete semantic resolution")
+    elif mode=="Autonomous" and r:
+        row("Outcome",change=number(r.get("time_reduction_percent")),note=str(r.get("status","unverified"))+" · "+str(r.get("reason") or r.get("stop_reason") or ""))
+        for i,g in enumerate(r.get("generations",[]),1):
+            row("Generation "+str(i),change=number(g.get("reduction_percent")),note=", ".join(sorted({str(c.get("rule")) for c in g.get("changes",[])})))
+        for check_row in (r.get("calibration") or {}).get("workloads",[]):
+            row("Correctness check",note=" ".join(check_row.get("command",[]))+" · "+(check_row.get("note") or "exact output"))
+        if r.get("result"): row("Optimized patch",note=str(r["result"].get("patch","")))
     elif mode=="Forge" and r:
         row("Candidate trials",len(r.get("trials",[])),note="Isolated generated patches")
         for trial in r.get("trials",[]):

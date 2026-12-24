@@ -15,6 +15,14 @@ Catalyst v0.9.9.1 development preview builds on isolated Git revision benchmarki
 
 The Windows x64 standalone `CatalystStudio.exe` is built and smoke-tested by the **Catalyst Studio Windows EXE** Actions workflow. Download the successful run's `CatalystStudio-Windows-x64` artifact, extract the ZIP and double-click the EXE; no Python installation is needed for Studio itself. Source developers can still use `./launch-studio.ps1`. See [Studio usage and limitations](docs/studio.md).
 
+## Fully autonomous optimization
+
+```powershell
+python catalyst.py --v1 auto C:/dev/MyProject
+```
+
+One command: Catalyst finds the build, tests and benchmark, learns a correctness check from the unmodified program, then searches, adopts the best confirmed change, re-profiles and repeats until nothing improves. The result is measured again against your original and exported as a patch. Add `--watch` to optimize every new commit, or `--branch NAME` to also create a new local branch. In Studio, use **Optimizer → Run fully autonomously**. It never pushes, merges or edits your working files. See [autonomous mode](docs/autonomous.md).
+
 ## Application benchmarking (v0.8.7–v0.8.8)
 
 In Studio, open **Benchmarks**, select a trusted executable and an optional comparison version, enter JSON argument arrays, then choose warmups, samples and timeout. A Git checkout is not required. Use finite workloads that perform equivalent work and exit automatically.
