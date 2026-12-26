@@ -1,5 +1,12 @@
 # Catalyst
 
+<p align="center">
+  <img src="https://img.shields.io/badge/STATUS-Experimental-17b8a6?style=for-the-badge" alt="STATUS Experimental" />
+  <img src="https://img.shields.io/badge/LANG-Python-64748b?style=for-the-badge" alt="LANG Python" />
+  <img src="https://img.shields.io/badge/BASELINE-Git-2563eb?style=for-the-badge" alt="BASELINE Git" />
+  <img src="https://img.shields.io/badge/TASK-Optimization-22c55e?style=for-the-badge" alt="TASK Optimization" />
+</p>
+
 An experimental, evidence-driven software optimization engine.
 
 Catalyst v0.9.9.1 development preview builds on isolated Git revision benchmarking with optional process telemetry, Python function profiling, call graphs and evidence-based optimization suggestions. Opt-in mutation search now generates constrained source variants in disposable clones and exports reviewable patches. GPU objectives now drive bounded GLSL variants with repeated, matched captures and independent confirmation. Optional differential output, numerical, image, memory, repeated-workload and secondary regression gates reject incorrect candidates before timing. It does not claim to prove program equivalence.
