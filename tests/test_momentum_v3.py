@@ -1,7 +1,10 @@
 """Momentum V3 VM tests: no hardware, game, or benchmark is launched."""
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from momentum import (ADAPTERS, CheckpointStore, RepairLoop, ResourceBusy,
                       ResourceScheduler, classify_failure, get_adapter,

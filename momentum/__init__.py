@@ -14,8 +14,10 @@ from .diagnosis import classify_failure, RepairLoop, verify_training_change
 from .gates import statistical_gate, sustained_power_gate, screen_state_gate
 from .checkpoint import CheckpointStore
 from .adapters import ADAPTERS, get_adapter, validate_manifest
+from .campaign import CampaignSession, Watchdog, classify_abort, verify_rollback
 
 __all__ = ["ResourceScheduler", "Lease", "ResourceBusy", "classify_failure",
            "RepairLoop", "verify_training_change", "statistical_gate",
            "sustained_power_gate", "screen_state_gate", "CheckpointStore",
-           "ADAPTERS", "get_adapter", "validate_manifest"]
+           "ADAPTERS", "get_adapter", "validate_manifest",
+           "CampaignSession", "Watchdog", "classify_abort", "verify_rollback"]
